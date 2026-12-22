@@ -7,6 +7,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 
 import android.os.Bundle
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -50,10 +52,10 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 
-val Navy = Color(0xFF171025)
-val Blue = Color(0xFF3B2A68)
+val Navy = Color(0xFF0B1E4A)
+val Blue = Color(0xFF7A3FE0)
 val Gold = Color(0xFFFFC93C)
-val Green = Color(0xFF2F9E6E)
+val Green = Color(0xFF3FBF4A)
 val Grey = Color(0xFF6B7280)
 
 class MainActivity : ComponentActivity() {
@@ -81,36 +83,38 @@ val Body = FontFamily(Font(R.font.pixelify))
 @Composable
 fun Label(text: String, size: Int = 16, color: Color = Color.White) {
     val big = size >= 18
-    Text(text, color = color, fontFamily = if (big) Display else Body, textAlign = TextAlign.Center,
-        fontSize = (if (big) size * 1.35f else size.toFloat()).sp, lineHeight = (size * 1.45f).sp,
-        style = TextStyle(shadow = Shadow(Color.Black, Offset(0f, 5f), 0f)))
+    val st = TextStyle(fontFamily = if (big) Display else Body, textAlign = TextAlign.Center,
+        fontSize = (if (big) size * 1.35f else size.toFloat()).sp, lineHeight = (size * 1.45f).sp)
+    Box {
+        BasicText(text, style = st.copy(color = Color(0xFF07112E), drawStyle = Stroke(if (big) 11f else 7f, join = StrokeJoin.Round)))
+        BasicText(text, style = st.copy(color = color, shadow = if (color == Navy) null else Shadow(Color(0xFF07112E), Offset(0f, 5f), 0f)))
+    }
 }
 
-// layered pixel bevel: ink rim, bright top-left, dark bottom-right, gloss; steel frames get rivets
+// chunky mobile-game bevel: ink rim, deep lip, gradient face, gloss
 fun Modifier.pixelBox(face: Color, lip: Float = 6f) = drawBehind {
     val u = 2.dp.toPx()
-    val w = size.width
-    val h = size.height
-    fun r(c: Color, x: Float, y: Float, rw: Float, rh: Float) = drawRect(c, Offset(x, y), Size(rw, rh))
-    fun cut(c: Color, i: Float) { r(c, i + u, i, w - 2 * (i + u), h - 2 * i); r(c, i, i + u, w - 2 * i, h - 2 * (i + u)) }
-    cut(Color(0xFF23121E), 0f)
-    cut(lerp(face, Color.White, .4f), u)
-    r(lerp(face, Color.Black, .35f), 3 * u, 3 * u, w - 4 * u, h - 4 * u)
-    r(face, 2 * u, 2 * u, w - 4 * u, h - 4 * u - lip.dp.toPx())
-    if (lip > 0) r(Color.White.copy(alpha = .14f), 3 * u, 3 * u, w - 6 * u, h * .35f)
-    if (face == Steel) for (x in listOf(3 * u, w - 6 * u)) for (y in listOf(3 * u, h - 6 * u - lip.dp.toPx())) {
-        r(Color(0xFF23121E), x, y, 3 * u, 3 * u); r(Color(0xFFD5D9E6), x, y, 2 * u, 2 * u)
-    }
+    val l = lip.dp.toPx()
+    fun r(b: Brush, i: Float, h: Float, c: Float) =
+        drawRoundRect(b, Offset(i, i), Size(size.width - 2 * i, h), CornerRadius(c.dp.toPx()))
+    fun solid(c: Color) = Brush.verticalGradient(listOf(c, c))
+    r(solid(Color(0xFF07112E)), 0f, size.height, 14f)
+    r(solid(lerp(face, Color.Black, .45f)), u, size.height - 2 * u, 12f)
+    r(Brush.verticalGradient(listOf(lerp(face, Color.White, .3f), face)), u, size.height - 2 * u - l, 12f)
+    if (lip > 0) r(solid(Color.White.copy(alpha = .2f)), 2 * u, size.height * .3f, 9f)
 }
 
 // chunky logo lettering: ink outline + drop under a gold gradient
 @Composable
-fun Title(text: String) = Box {
+fun Title(text: String) {
+    val bob = loop(2400)
+    Box(Modifier.graphicsLayer { translationY = kotlin.math.sin(bob.value * 6.283f) * 8f }) {
     val base = TextStyle(fontFamily = Display, fontSize = 52.sp, letterSpacing = 2.sp)
     val ink = base.copy(color = Color(0xFF3A1A14), drawStyle = Stroke(18f, join = StrokeJoin.Round))
     BasicText(text, Modifier.offset(y = 4.dp), style = ink)
     BasicText(text, style = ink)
     BasicText(text, style = base.copy(brush = Brush.verticalGradient(listOf(Color(0xFFFFF3A8), Color(0xFFFFC93C), Color(0xFFE08A1E)))))
+    }
 }
 
 // sheet rows: type 0..5 for blue, then red, then gold. 4 idle frames of 32x40 each
@@ -144,22 +148,22 @@ fun Modifier.press(enabled: Boolean = true, onClick: () -> Unit): Modifier {
 
 @Composable
 fun PixelButton(text: String, color: Color, modifier: Modifier = Modifier, enabled: Boolean = true, sub: String? = null, size: Int = 19, onClick: () -> Unit) {
-    val ink = if (color == Gold && enabled) Navy else Color.White
-    Column(modifier.press(enabled, onClick).pixelBox(if (enabled) color else Grey, 7f).padding(14.dp),
+    val ink = Color.White
+    Column(modifier.press(enabled, onClick).pixelBox(if (enabled) (if (color == Gold) Color(0xFFFFAE12) else color) else Grey, 7f).shine(color == Gold && enabled).padding(14.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         Label(text, size, ink)
         if (sub != null) Label(sub, 12, ink)
     }
 }
 
-val Steel = Color(0xFF8D93A8)
-val Wood = Color(0xFF6B4128)
+val Steel = Color(0xFF2F74E8)
+val Wood = Color(0xFF6B3FC4)
 
 @Composable
 fun Panel(title: String, content: @Composable ColumnScope.() -> Unit) =
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.pixelBox(Steel).padding(horizontal = 24.dp, vertical = 6.dp)) { Label(title, 18) }
-        Column(Modifier.fillMaxWidth().pixelBox(Steel).padding(6.dp).pixelBox(Color(0xFF3A2C4F), 0f).padding(12.dp),
+        Column(Modifier.fillMaxWidth().pixelBox(Steel).padding(6.dp).pixelBox(Color(0xFF14336E), 0f).padding(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally, content = content)
     }
 
@@ -190,8 +194,7 @@ fun App(w: Wallet, save: (Wallet) -> Unit) {
     val ranked = match
     if (ranked != null) {
         Box(Modifier.fillMaxSize().background(Navy)) {
-            Image(ImageBitmap.imageResource(R.drawable.backdrop), null, Modifier.fillMaxSize(), alpha = .5f,
-                contentScale = ContentScale.Crop, filterQuality = FilterQuality.None)
+            Arena()
             Box(Modifier.safeDrawingPadding()) { Battle(w, ranked, duel, save) { match = null; duel = null } }
         }
         return
@@ -203,9 +206,7 @@ fun App(w: Wallet, save: (Wallet) -> Unit) {
     val stake = used < 3 && w.coins >= STAKE // caps how many coins the bot can be farmed for
     BackHandler(rooms || tab != 0) { if (rooms) rooms = false else tab = 0 }
     Box(Modifier.fillMaxSize().background(Navy)) {
-        Image(ImageBitmap.imageResource(R.drawable.backdrop), null, Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop, filterQuality = FilterQuality.None)
-        PixelSky()
+        Arena()
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.SpaceBetween) {
@@ -223,7 +224,7 @@ fun App(w: Wallet, save: (Wallet) -> Unit) {
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().background(Color(0xFF4B4F66)).padding(8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().background(Color(0xFF0B1E4A)).padding(8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             PixelButton(if (tab == 0) "SLOTS" else "BATTLE", Steel, Modifier.weight(1f), size = 18) { tab = 1 - tab; rooms = false }
             if (tab == 0) {
                 PixelButton("PLAY", Gold, Modifier.weight(1.7f), sub = if (stake) "$STAKE COINS · ${3 - used} LEFT" else "PRACTICE · FREE", size = 30) {
@@ -240,6 +241,7 @@ fun App(w: Wallet, save: (Wallet) -> Unit) {
 fun Home(w: Wallet, save: (Wallet) -> Unit) {
     val today = LocalDate.now().toEpochDay()
     var taps by remember { mutableIntStateOf(0) }
+    var gain by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
         Box(Modifier.press { taps++ }) { Title("PIXEL CHESS") }
@@ -259,7 +261,7 @@ fun Home(w: Wallet, save: (Wallet) -> Unit) {
                 Piece.entries.forEach {
                     var up by remember { mutableStateOf(false) }
                     val y by animateDpAsState(if (up) (-8).dp else 0.dp, spring(.4f), finishedListener = { _ -> up = false }, label = "card")
-                    Column(Modifier.weight(1f).press { up = true }.pixelBox(Wood).padding(vertical = 6.dp),
+                    Column(Modifier.weight(1f).press { up = true }.pixelBox(RARITY[it.ordinal]).padding(vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.offset(y = y)) { Sprite(it, 36.dp, Gold) }
                         Label("x${w.cards[it.ordinal]}")
@@ -269,7 +271,7 @@ fun Home(w: Wallet, save: (Wallet) -> Unit) {
         }
         val ready = today > w.lastDay
         Panel("DAILY CHEST") {
-            Row(Modifier.fillMaxWidth().press(ready) { beep(android.media.ToneGenerator.TONE_PROP_ACK, 150); save(claim(w, today)) }
+            Row(Modifier.fillMaxWidth().press(ready) { beep(android.media.ToneGenerator.TONE_PROP_ACK, 150); val next = claim(w, today); gain = next.coins - w.coins; save(next) }
                 .pixelBox(if (ready) Wood else Steel).padding(12.dp), Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
                 Image(ImageBitmap.imageResource(R.drawable.chest), null, Modifier.size(72.dp, 60.dp), alpha = if (ready) 1f else .55f,
                     filterQuality = FilterQuality.None)
@@ -277,6 +279,7 @@ fun Home(w: Wallet, save: (Wallet) -> Unit) {
             }
         }
     }
+    if (gain > 0) Reward(gain) { gain = 0 }
 }
 
 @Composable
@@ -338,7 +341,7 @@ fun Slots(w: Wallet, save: (Wallet) -> Unit) {
             Arrangement.spacedBy(20.dp), Alignment.CenterHorizontally) {
             Title(if (big) "JACKPOT!" else "PIECE SLOTS")
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).pixelBox(Steel).padding(8.dp).pixelBox(Color(0xFFA8322D), 0f).padding(8.dp)) {
+                Column(Modifier.weight(1f).pixelBox(Steel).padding(8.dp).pixelBox(Color(0xFFE0393F), 0f).padding(8.dp)) {
                     // bulbs chase only while spinning
                     val chase = if (stopped < 3) { val t by loop(400); (t * 2).toInt() } else 0
                     @Composable fun Bulbs() = Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {

@@ -6,7 +6,7 @@ plugins {
 android {
     namespace = "com.pixelchess"
     compileSdk = 35
-    defaultConfig { applicationId = "com.pixelchess"; minSdk = 26; targetSdk = 35; versionCode = 5; versionName = "0.5" }
+    defaultConfig { applicationId = "com.pixelchess"; minSdk = 26; targetSdk = 35; versionCode = 6; versionName = "0.6" }
     // fixed test key, so new APKs install over old ones; never use it for a store release
     signingConfigs { getByName("debug") { storeFile = file("test.keystore") } }
     buildFeatures { compose = true }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -193,14 +194,15 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
         if (captured) {
             beep(android.media.ToneGenerator.TONE_PROP_BEEP2, 120)
             impact.snapTo(0f)
-            impact.animateTo(1f, tween(450))
+            impact.animateTo(1f, tween(700, easing = LinearEasing))
         }
     }
+    val idle = loop(1800)
     val drop = remember { Animatable(0f) }
     LaunchedEffect(playing) { if (playing) drop.animateTo(1f, spring(dampingRatio = .45f, stiffness = 120f)) }
     val hints = if (playing && turn == 1 && pick > 0) legal(board, 1).filter { it.from == pick - 1 }.map { it.to } else emptyList()
 
-    val quake = (kotlin.math.sin(impact.value * 40f) * (1 - impact.value) * 4).dp
+    val quake = (kotlin.math.sin(impact.value * 40f) * (1 - impact.value) * 9).dp
     val check = if (playing && inCheck(board, turn)) board.indexOf(turn * KING) else -1
     val dot by animateFloatAsState(if (hints.isEmpty()) 0f else 1f, spring(.5f, 600f), label = "hint")
 
@@ -208,7 +210,7 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
     fun PlayerBar(name: String, side: Int, elo: Int) {
         val active = playing && turn == side && result == null
         val edge by animateColorAsState(if (active) Gold else Steel, label = "turn")
-        Row(Modifier.fillMaxWidth().pixelBox(edge).padding(5.dp).pixelBox(Color(0xFF3A2C4F), 0f).padding(10.dp),
+        Row(Modifier.fillMaxWidth().pixelBox(edge).padding(5.dp).pixelBox(Color(0xFF14336E), 0f).padding(10.dp),
             Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Stat(CUP, "$name $elo")
             Label(if (playing) "ARMY ${points(counts(board, side))}" else if (side > 0) "${points(counts(board, 1))}/$BUDGET" else "HIDDEN", 18, Gold)
@@ -243,7 +245,7 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
                     for (x in 0..7) {
                         val sq = y * 8 + x
                         val light = (x + y) % 2 == 0
-                        val base = if (light) Color(0xFFD9D3E3) else Color(0xFF6A5A8C)
+                        val base = if (light) Color(0xFFB5E06A) else Color(0xFF8CC24A)
                         val mark = when {
                             check == sq -> Enemy
                             pick == sq + 1 && playing -> Gold
@@ -274,18 +276,14 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
                 Box(Modifier.offset(cell * x, cell * (y + hop + fall)).size(cell).drawBehind {
                     drawOval(Color(0x55000000), Offset(size.width * .15f, size.height * .74f), Size(size.width * .7f, size.height * .2f))
                 }, Alignment.Center) {
-                    Figure(v, cell * .84f, Modifier.offset(y = (-6).dp - if (pick == sq + 1 && playing) lift else 0.dp))
+                    Figure(v, cell * .84f, Modifier.graphicsLayer {
+                        scaleY = 1f + .04f * kotlin.math.sin(idle.value * 6.283f + sq)
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, 1f)
+                    }.offset(y = (-6).dp - if (pick == sq + 1 && playing) lift else 0.dp))
                 }
             }
             val hit = last?.to
-            if (hit != null && impact.value < 1f) Box(Modifier.offset(cell * (hit % 8), cell * (hit / 8)).size(cell).drawBehind {
-                val v = impact.value
-                for (i in 0..7) {
-                    val an = i * .7854f
-                    val r = size.width * (.2f + v * .8f)
-                    drawRect(Gold, Offset(center.x + kotlin.math.cos(an) * r, center.y + kotlin.math.sin(an) * r), Size(14f * (1 - v), 14f * (1 - v)))
-                }
-            })
+            if (hit != null && impact.value < 1f) Box(Modifier.offset(cell * (hit % 8), cell * (hit / 8)).size(cell).drawBehind { boom(impact.value) })
         }
         PlayerBar("YOU", 1, w.elo)
 
@@ -295,7 +293,7 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
                     val left = minOf(pool[p.ordinal], p.cap) - counts(board, 1)[p.ordinal]
                     val up by animateDpAsState(if (pick == p.ordinal + 1) (-4).dp else 0.dp, spring(.5f), label = "card")
                     Column(Modifier.weight(1f).offset(y = up).press { pick = p.ordinal + 1 }
-                        .pixelBox(if (pick == p.ordinal + 1) Gold else Wood).padding(4.dp),
+                        .pixelBox(if (pick == p.ordinal + 1) Gold else RARITY[p.ordinal]).padding(4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         Figure(p.ordinal + 1, 32.dp)
                         Label("x$left", 14)
@@ -328,4 +326,5 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
             } else quitting = true
         }
     }
+    result?.let { Banner(it) }
 }
