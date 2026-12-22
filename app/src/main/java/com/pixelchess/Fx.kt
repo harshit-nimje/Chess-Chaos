@@ -175,6 +175,41 @@ fun Reward(coins: Int, streak: Int, done: () -> Unit) {
     }
 }
 
+// one 8x8 pixel-art glyph, drawn from whole units so it stays crisp while it moves
+fun DrawScope.glyph(art: List<String>, at: Offset, unit: Float, main: Color, fill: Color) {
+    art.forEachIndexed { y, row ->
+        row.forEachIndexed { x, c ->
+            if (c != '.') drawRect(if (c == '#') main else fill,
+                Offset(at.x + x * unit, at.y + y * unit), Size(unit + .5f, unit + .5f))
+        }
+    }
+}
+
+// coins earned fly up into the counter in the top bar, a staggered pixel burst
+@Composable
+fun CoinFlight(shot: Int, amount: Int, from: Offset, to: Offset) {
+    if (shot == 0) return
+    val t = remember { Animatable(0f) }
+    val bits = remember(shot) { List((3 + amount / 40).coerceAtMost(12)) { Random.nextFloat() } }
+    LaunchedEffect(shot) {
+        t.snapTo(0f)
+        t.animateTo(1f, tween(1150, easing = LinearEasing))
+    }
+    if (t.value >= 1f) return
+    Canvas(Modifier.fillMaxSize()) {
+        bits.forEachIndexed { i, seed ->
+            val p = ((t.value - i * .05f) / .6f).coerceIn(0f, 1f)
+            if (p <= 0f) return@forEachIndexed
+            val e = 1f - (1f - p) * (1f - p) // ease out, lands on the counter
+            val arc = sin(p * Math.PI.toFloat())
+            val x = from.x + (to.x - from.x) * e + arc * (seed - .5f) * 260f
+            val y = from.y + (to.y - from.y) * e - arc * (120f + seed * 150f)
+            val unit = 3.dp.toPx() * (1f + seed * .5f) * (1f - p * .35f)
+            glyph(COIN, Offset((x / 2).toInt() * 2f - 4 * unit, (y / 2).toInt() * 2f - 4 * unit), unit, Gold, Color(0xFFE08A1E))
+        }
+    }
+}
+
 // result banner: drops in, confetti on a win, then clears
 @Composable
 fun Banner(r: Int) {
