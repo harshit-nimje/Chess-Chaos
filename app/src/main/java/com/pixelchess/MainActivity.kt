@@ -63,20 +63,42 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         Sfx.init(this)
+        Music.bind(this)
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         val prefs = getSharedPreferences("wallet", MODE_PRIVATE)
         val s = prefs.getString("w", null)?.split(",")?.map { it.toLong() }
         val start = if (s == null) Wallet() else
             Wallet(s[0].toInt(), s[1], s[2].toInt(), s.subList(3, 8).map { it.toInt() },
                 s.getOrNull(8)?.toInt() ?: 1000, s.getOrNull(9) ?: 0, s.getOrNull(10)?.toInt() ?: 0, s.getOrNull(11)?.toInt() ?: 0)
+        val opt0 = Opts(prefs.getBoolean("sfx", true), prefs.getBoolean("music", true), prefs.getInt("mvol", 2))
+        audio(opt0)
         setContent {
             var wallet by remember { mutableStateOf(start) }
-            App(wallet) { w ->
+            var opts by remember { mutableStateOf(opt0) }
+            App(wallet, opts, { w ->
                 wallet = w
                 prefs.edit().putString("w", (listOf(w.coins, w.lastDay, w.streak) + w.cards + listOf(w.elo, w.stakeDay, w.stakes, w.scares)).joinToString(",")).apply()
+            }) { o ->
+                opts = o
+                prefs.edit().putBoolean("sfx", o.sfx).putBoolean("music", o.music).putInt("mvol", o.vol).apply()
+                audio(o)
             }
         }
     }
+
+    // music stops with the app, not just the screen; the soundtrack resumes on the way back in
+    override fun onStart() { super.onStart(); Music.onStart() }
+    override fun onStop() { Music.onStop(); super.onStop() }
+}
+
+data class Opts(val sfx: Boolean = true, val music: Boolean = true, val vol: Int = 2)
+
+val MUSIC_VOL = floatArrayOf(.3f, .6f, .9f)
+
+fun audio(o: Opts) {
+    Sfx.setEnabled(o.sfx)
+    Music.setEnabled(o.music)
+    Music.setVolume(MUSIC_VOL[o.vol.coerceIn(1, 3) - 1])
 }
 
 val Display = FontFamily(Font(R.font.jersey))
@@ -145,14 +167,14 @@ fun Modifier.press(enabled: Boolean = true, push: Animatable<Float, AnimationVec
     LaunchedEffect(source) {
         source.interactions.collect {
             if (it is androidx.compose.foundation.interaction.PressInteraction.Press) {
-                Sfx.play("down")
+                Sfx.play("down", gain = .8f)
                 view.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                 push.animateTo(1f, tween(50))
             } else push.animateTo(0f, spring(.35f, 700f))
         }
     }
     return graphicsLayer { scaleX = 1f - push.value * .03f; scaleY = scaleX }.clickable(source, null, enabled = enabled) {
-        Sfx.play("up")
+        Sfx.play("up", gain = .8f)
         view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
         onClick()
     }
@@ -184,6 +206,7 @@ fun Panel(title: String, content: @Composable ColumnScope.() -> Unit) =
             horizontalAlignment = Alignment.CenterHorizontally, content = content)
     }
 
+val GEAR = listOf("..####..", "##.##.##", "########", "###..###", "###..###", "########", "##.##.##", "..####..")
 val COIN = listOf("..####..", ".#oooo#.", "#oo##oo#", "#o#oo#o#", "#o#oo#o#", "#oo##oo#", ".#oooo#.", "..####..")
 val FLAME = listOf("...#....", "...##...", "..###.#.", ".##o###.", ".#ooo##.", "##ooo##.", ".#ooo#..", "..###...")
 val CUP = listOf("########", "#oooooo#", "#oooooo#", ".#oooo#.", "..#oo#..", "...##...", "..####..", ".######.")
@@ -203,12 +226,14 @@ fun Stat(art: List<String>, text: String, color: Color = Color.White) =
     }
 
 @Composable
-fun App(w: Wallet, save: (Wallet) -> Unit) {
+fun App(w: Wallet, opts: Opts, save: (Wallet) -> Unit, saveOpts: (Opts) -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var rooms by remember { mutableStateOf(false) }
+    var settings by remember { mutableStateOf(false) }
     var match by remember { mutableStateOf<Boolean?>(null) } // null = menu, true = ranked
     var duel by remember { mutableStateOf<Duel?>(null) }
     val ranked = match
+    LaunchedEffect(ranked) { Music.setMatch(ranked != null) } // soundtrack ducks under a match
     if (ranked != null) {
         Box(Modifier.fillMaxSize().background(Navy)) {
             Arena()
@@ -221,15 +246,16 @@ fun App(w: Wallet, save: (Wallet) -> Unit) {
     val today = LocalDate.now().toEpochDay()
     val used = if (w.stakeDay == today) w.stakes else 0
     val stake = used < 3 && w.coins >= STAKE // caps how many coins the bot can be farmed for
-    BackHandler(rooms || tab != 0) { if (rooms) rooms = false else tab = 0 }
+    BackHandler(rooms || settings || tab != 0) { if (settings) settings = false else if (rooms) rooms = false else tab = 0 }
     Box(Modifier.fillMaxSize().background(Navy)) {
         Arena()
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.SpaceBetween) {
+        Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Stat(FLAME, "STREAK ${w.streak}")
             Stat(CUP, "ELO ${w.elo}")
             Stat(COIN, "$coins", Gold)
+            Box(Modifier.press { settings = true }.pixelBox(Steel).padding(5.dp)) { Icon(GEAR, 18.dp) }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             Crossfade(tab, animationSpec = tween(180), label = "tab") {
@@ -238,6 +264,11 @@ fun App(w: Wallet, save: (Wallet) -> Unit) {
             if (rooms) Box(Modifier.fillMaxSize().background(Color(0xCC000000)).clickable { rooms = false }.padding(16.dp), Alignment.BottomCenter) {
                 Box(Modifier.clickable(remember { MutableInteractionSource() }, null) {}) {
                     Panel("DUEL") { DuelMenu(w, save, start) }
+                }
+            }
+            if (settings) Box(Modifier.fillMaxSize().background(Color(0xCC000000)).clickable { settings = false }.padding(24.dp), Alignment.Center) {
+                Box(Modifier.clickable(remember { MutableInteractionSource() }, null) {}) {
+                    Settings(opts, saveOpts) { settings = false }
                 }
             }
         }
@@ -253,6 +284,23 @@ fun App(w: Wallet, save: (Wallet) -> Unit) {
         }
     }
 }
+
+@Composable
+fun Settings(o: Opts, save: (Opts) -> Unit, close: () -> Unit) =
+    Panel("SETTINGS") {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            PixelButton("MUSIC  ${if (o.music) "ON" else "OFF"}", if (o.music) Green else Grey, Modifier.fillMaxWidth(), size = 18) {
+                save(o.copy(music = !o.music))
+            }
+            PixelButton("SOUND FX  ${if (o.sfx) "ON" else "OFF"}", if (o.sfx) Green else Grey, Modifier.fillMaxWidth(), size = 18) {
+                save(o.copy(sfx = !o.sfx))
+            }
+            PixelButton("MUSIC LEVEL  ${listOf("LOW", "MED", "HIGH")[o.vol.coerceIn(1, 3) - 1]}", Steel, Modifier.fillMaxWidth(), size = 16) {
+                save(o.copy(vol = o.vol.coerceIn(1, 3) % 3 + 1))
+            }
+            PixelButton("DONE", Gold, Modifier.fillMaxWidth(), size = 20) { close() }
+        }
+    }
 
 @Composable
 fun Home(w: Wallet, save: (Wallet) -> Unit) {
@@ -344,14 +392,14 @@ fun Slots(w: Wallet, save: (Wallet) -> Unit) {
             launch {
                 reel.snapTo(12f + i * 6)
                 // slight overshoot = reel settling into its detent; last one hangs longer
-                if (i == 2) launch { delay(1300); Sfx.play("riser", 1.1f) }
+                if (i == 2) launch { delay(1300); Sfx.play("riser", semi = 2) }
                 var step = 0
                 reel.animateTo(0f, tween(1000 + i * 400 + i / 2 * 1100, easing = CubicBezierEasing(.15f, .6f, .25f, 1.03f))) {
-                    if (value.toInt() != step) { step = value.toInt(); Sfx.play("tick", .8f + i * .2f) }
+                    if (value.toInt() != step) { step = value.toInt(); Sfx.play("tick", semi = i * 4 - 4, gain = .9f) }
                 }
                 stopped = i + 1
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                Sfx.play("stop", 1f + i * .15f)
+                Sfx.play("stop", semi = i * 3)
                 if (i == 2 && drops.any { it.piece == Piece.QUEEN || it.count == 3 }) { shot++; Sfx.play("open") } else if (i == 2) Sfx.play("win")
             }
         }

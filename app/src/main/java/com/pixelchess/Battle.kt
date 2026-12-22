@@ -55,7 +55,7 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
     fun end(r: Int) {
         if (result != null) return
         result = r
-        Sfx.play(if (r > 0) "win" else "lose")
+        Sfx.play(if (r > 0) "win" else if (r < 0) "lose" else "stop")
         if (!ranked) return
         val next = settle(w, r, placed, counts(board, 1), foeElo)
         save(if (scared) next.copy(scares = next.scares + 1, coins = next.coins + 30) else next)
@@ -76,7 +76,7 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
 
     fun move(m: Move) {
         sent = sent + (m.from * 64 + m.to)
-        Sfx.play("place")
+        Sfx.play("place", gain = .9f)
         quiet50 = if (board[m.to] != 0 || type(board[m.from]) == 1) 0 else quiet50 + 1
         board = play(board, m)
         last = m
@@ -190,10 +190,10 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
     LaunchedEffect(board) {
         val now = board.count { it != 0 }
         val captured = playing && now < pieces
-        if (!playing && now > pieces && pieces > 0) Sfx.play("place", .9f + now * .03f)
+        if (!playing && now > pieces && pieces > 0) Sfx.play("place", gain = .7f)
         pieces = now
         if (captured) {
-            Sfx.play("hit", 1f + (32 - now) * .025f)
+            Sfx.play("hit")
             impact.snapTo(0f)
             impact.animateTo(1f, tween(700, easing = LinearEasing))
         }
@@ -205,8 +205,8 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
 
     val quake = (kotlin.math.sin(impact.value * 40f) * (1 - impact.value) * 9).dp
     val check = if (playing && inCheck(board, turn)) board.indexOf(turn * KING) else -1
-    LaunchedEffect(check) { if (check >= 0) Sfx.play("riser", 2f) }
-    LaunchedEffect(time) { if (time in 1..5 && !playing && !locked) Sfx.play("tick", 1.7f - time * .15f) }
+    LaunchedEffect(check) { if (check >= 0) Sfx.play("check") }
+    LaunchedEffect(time) { if (time in 1..5 && !playing && !locked) Sfx.play("tick", semi = minOf(7, (5 - time) * 2), gain = .9f) }
     val dot by animateFloatAsState(if (hints.isEmpty()) 0f else 1f, spring(.5f, 600f), label = "hint")
 
     @Composable

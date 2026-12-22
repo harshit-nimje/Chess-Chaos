@@ -109,24 +109,24 @@ fun Reward(coins: Int, streak: Int, done: () -> Unit) {
     val loot = listOf("DAILY" to "+100", "STREAK BONUS" to "+${coins - 100}", "DAY STREAK" to "$streak")
     LaunchedEffect(Unit) {
         drop.animateTo(0f, spring(.5f, 200f))
-        Sfx.play("stop", .7f)
+        Sfx.play("stop", gain = .7f)
     }
     LaunchedEffect(hits) {
         if (hits == 0) return@LaunchedEffect
         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        Sfx.play("rattle", .7f + hits * .2f)
+        Sfx.play("rattle", semi = hits * 2, gain = .8f)
         shake.snapTo(1f)
         shake.animateTo(0f, tween(300 + hits * 120))
         if (hits < 3) return@LaunchedEffect
-        Sfx.play("riser", 1.6f)
+        Sfx.play("riser", semi = 5)
         lid.animateTo(.12f, tween(850))
         Sfx.play("open")
         lid.animateTo(1f, spring(.4f, 300f))
         delay(400)
-        repeat(3) { cards++; Sfx.play("card", 1f + it * .2f); delay(450) }
+        repeat(3) { cards++; Sfx.play("card", semi = it * 3); delay(450) }
         var n = 0
         total.animateTo(coins.toFloat(), tween(1300)) {
-            if ((value / 9).toInt() != n) { n = (value / 9).toInt(); Sfx.play("coin", .8f + value / coins * .7f) }
+            if ((value / 9).toInt() != n) { n = (value / 9).toInt(); Sfx.play("coin", semi = -2 + (value / coins * 7).toInt(), gain = .9f) }
         }
         Sfx.play("win")
     }
