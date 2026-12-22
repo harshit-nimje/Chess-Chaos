@@ -13,7 +13,7 @@ enum class Piece(val points: Int, val cap: Int, val art: List<String>) {
 }
 
 data class Wallet(val coins: Int = 0, val lastDay: Long = 0, val streak: Int = 0, val cards: List<Int> = List(5) { 0 },
-    val elo: Int = 1000, val stakeDay: Long = 0, val stakes: Int = 0)
+    val elo: Int = 1000, val stakeDay: Long = 0, val stakes: Int = 0, val scares: Int = 0)
 
 data class Drop(val piece: Piece, val count: Int)
 

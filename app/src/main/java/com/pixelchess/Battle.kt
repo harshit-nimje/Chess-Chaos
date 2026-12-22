@@ -20,9 +20,9 @@ val Ally = Color(0xFF4FA3FF)
 val Enemy = Color(0xFFFF5A5F)
 
 @Composable
-fun Battle(w: Wallet, ranked: Boolean, save: (Wallet) -> Unit, exit: () -> Unit) {
+fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit: () -> Unit) {
     var board by remember {
-        mutableStateOf(IntArray(64).also { it[(0..7).random()] = -KING })
+        mutableStateOf(IntArray(64).also { if (net == null) it[(0..7).random()] = -KING })
     }
     var playing by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<Int?>(null) }
@@ -37,21 +37,40 @@ fun Battle(w: Wallet, ranked: Boolean, save: (Wallet) -> Unit, exit: () -> Unit)
     val pool = remember { w.cards.mapIndexed { i, c -> c + STARTER[i] } }
     val hasKing = board.indexOf(KING) >= 0
 
+    var locked by remember { mutableStateOf(false) }
+    var foeElo by remember { mutableIntStateOf(1000) }
+    var joined by remember { mutableStateOf(net == null) }
+    var both by remember { mutableStateOf(net == null) } // both kings down, setup clock may run
+    var sent by remember { mutableStateOf<List<Int>>(emptyList()) } // all moves, in my own frame
+    var scared by remember { mutableStateOf(false) }
+
+    var synced by remember { mutableStateOf(net == null) } // false until my last move reached the server
+
     fun end(r: Int) {
         if (result != null) return
         result = r
-        if (ranked) save(settle(w, r, placed, counts(board, 1)))
+        beep(if (r > 0) android.media.ToneGenerator.TONE_PROP_ACK else android.media.ToneGenerator.TONE_PROP_NACK, 300)
+        if (!ranked) return
+        val next = settle(w, r, placed, counts(board, 1), foeElo)
+        save(if (scared) next.copy(scares = next.scares + 1, coins = next.coins + 30) else next)
     }
 
     fun reveal() {
         placed = counts(board, 1)
+        if (net != null) { locked = true; return }
         board = autoFill(board, -1, Piece.entries.map { it.cap }, maxOf(12, points(placed)))
-        turn = if ((0..1).random() == 0) 1 else -1
+        begin(if ((0..1).random() == 0) 1 else -1)
+    }
+
+    fun begin(first: Int) {
+        turn = first
         pick = 0
         playing = true
     }
 
     fun move(m: Move) {
+        sent = sent + (m.from * 64 + m.to)
+        beep()
         quiet50 = if (board[m.to] != 0 || type(board[m.from]) == 1) 0 else quiet50 + 1
         board = play(board, m)
         last = m
@@ -64,11 +83,11 @@ fun Battle(w: Wallet, ranked: Boolean, save: (Wallet) -> Unit, exit: () -> Unit)
     }
 
     LaunchedEffect(Unit) {
-        while (time > 0 && !playing) {
+        while (time > 0 && !playing && !locked) {
             delay(1000)
-            time--
+            if (both) time--
         }
-        if (!playing && result == null) {
+        if (!playing && !locked && result == null) {
             if (board.indexOf(KING) < 0) board = board.copyOf().also { it[(56..63).random()] = KING }
             // timed out: keep what was placed, top up with free pieces only
             val have = counts(board, 1)
@@ -77,23 +96,70 @@ fun Battle(w: Wallet, ranked: Boolean, save: (Wallet) -> Unit, exit: () -> Unit)
         }
     }
     LaunchedEffect(playing, turn, result) {
-        if (playing && turn == -1 && result == null) {
+        if (net == null && playing && turn == -1 && result == null) {
             delay(500)
             val m = withContext(Dispatchers.Default) { botMove(board) }
             if (m != null && result == null) move(m)
         }
     }
-    BackHandler { if (result != null) exit() else quitting = true }
+    // one poll loop does every send and receive, so a dropped request is simply retried
+    LaunchedEffect(Unit) {
+        if (net == null) return@LaunchedEffect
+        while (!synced) {
+            delay(1000)
+            val s = rpc("state", net) ?: continue
+            if (!s.has("joined")) continue
+            joined = s.getBoolean("joined")
+            foeElo = s.optInt("elo", 1000)
+            val mine = board.indexOf(KING)
+            val moves = s.getJSONArray("moves").ints()
+            if (result == null && (s.getBoolean("quit") || s.getBoolean("gone"))) {
+                if (playing) { scared = true; end(1) }
+                else { save(w.copy(coins = w.coins + STAKE)); exit() } // left before reveal: refund
+            } else if (!playing) {
+                if (mine >= 0 && s.isNull("myKing")) rpc("king", net, arg = listOf(mine))
+                if (!s.isNull("foeKing") && !both) {
+                    board = board.copyOf().also { it[63 - s.getInt("foeKing")] = -KING }
+                    both = true
+                }
+                if (locked && !s.getBoolean("myArmy")) rpc("army", net, arg = board.map { if (it > 0) it else 0 })
+                if (locked && !s.isNull("foeArmy")) {
+                    val foe = s.getJSONArray("foeArmy").ints()
+                    val n = board.copyOf()
+                    foe.forEachIndexed { i, v -> if (v in 1..5 && zone(-1, 63 - i)) n[63 - i] = -v }
+                    board = n
+                    val c = counts(n, -1)
+                    if (points(c) > BUDGET || Piece.entries.any { c[it.ordinal] > it.cap }) end(0) // tampered army
+                    else begin(if ((net.room.toInt() % 2 == 0) == net.host) 1 else -1)
+                }
+            } else {
+                val flip = if (turn == -1) moves.getOrNull(sent.size) else null
+                if (flip != null) {
+                    val m = Move(63 - flip / 64, 63 - flip % 64)
+                    if (m in legal(board, -1)) move(m) else end(0)
+                }
+                // host frame and guest frame differ by a 180 turn, so each side sends its own and the reader flips
+                if (sent.size > moves.size) rpc("move", net, arg = listOf(moves.size, sent[moves.size]))
+            }
+            if (result != null && (sent.size <= moves.size || s.getBoolean("quit") || s.getBoolean("gone"))) {
+                if (result == -1) rpc("quit", net)
+                synced = true
+            }
+        }
+    }
+    BackHandler { if (result == null) quitting = true else if (synced || net == null) exit() }
 
     fun tap(s: Int) {
-        if (result != null) return
+        if (result != null || locked) return
         if (playing) {
             if (turn != 1) return
             val from = pick - 1
             if (from >= 0 && Move(from, s) in legal(board, 1)) move(Move(from, s))
             else pick = if (board[s] > 0) s + 1 else 0
         } else if (!hasKing) {
-            if (s / 8 == 7) board = board.copyOf().also { it[s] = KING }
+            if (s / 8 == 7 && joined) board = board.copyOf().also { it[s] = KING }
+        } else if (!both) {
+            return
         } else if (board[s] > 0 && board[s] != KING) {
             val n = board.copyOf().also { it[s] = 0 }
             if (quiet(n, 1)) board = n // lifting a blocker must not open a line
@@ -117,7 +183,9 @@ fun Battle(w: Wallet, ranked: Boolean, save: (Wallet) -> Unit, exit: () -> Unit)
     Column(Modifier.fillMaxSize().padding(8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
         Label(
             when {
-                playing -> if (inCheck(board, turn)) "CHECK!" else if (turn == 1) "YOUR MOVE" else "BOT THINKING..."
+                !joined -> "ROOM ${net?.room} - SHARE IT"
+                playing -> if (inCheck(board, turn)) "CHECK!" else if (turn == 1) "YOUR MOVE" else "OPPONENT THINKING..."
+                locked || (hasKing && !both) -> "WAITING FOR OPPONENT..."
                 !hasKing -> "PLACE YOUR KING  $time"
                 else -> "SET YOUR ARMY  $time   ${points(counts(board, 1))}/$BUDGET"
             }, 18, if (time <= 5 && !playing) Enemy else Gold)
@@ -173,17 +241,23 @@ fun Battle(w: Wallet, ranked: Boolean, save: (Wallet) -> Unit, exit: () -> Unit)
                     }
                 }
             }
-            PixelButton("READY", Green, Modifier.fillMaxWidth(), hasKing) { reveal() }
+            PixelButton("READY", Green, Modifier.fillMaxWidth(), hasKing && both && !locked) { reveal() }
         }
         result?.let { r ->
             val burnt = placed.indices.sumOf { maxOf(0, placed[it] - counts(board, 1)[it] - STARTER[it]) }
             Label(if (r > 0) "VICTORY!" else if (r < 0) "DEFEAT" else "DRAW", 32, if (r < 0) Enemy else Gold)
             if (ranked) Label("COINS BACK ${STAKE * (r + 1)}   CARDS BURNT $burnt", 14)
             else Label("PRACTICE: NOTHING LOST OR WON", 14)
-            PixelButton("CONTINUE", Gold, Modifier.fillMaxWidth()) { exit() }
+            if (scared) Label("THEY FLED! +30 COIN GIFT", 16, Gold)
+            PixelButton("CONTINUE", Gold, Modifier.fillMaxWidth(), synced || net == null) { exit() }
         }
         if (result == null) PixelButton(if (quitting) "TAP AGAIN TO RESIGN" else "RESIGN", Enemy, Modifier.fillMaxWidth()) {
             if (quitting) {
+                if (net != null && !playing) { // nothing revealed yet: refund and leave
+                    save(w.copy(coins = w.coins + STAKE))
+                    exit()
+                    return@PixelButton
+                }
                 if (!playing) placed = IntArray(5)
                 end(-1)
             } else quitting = true

@@ -135,9 +135,9 @@ private fun search(b: IntArray, side: Int, depth: Int, alpha: Int, beta: Int): I
 fun botMove(b: IntArray): Move? = legal(b, -1).shuffled().maxByOrNull { -search(play(b, it), 1, 2, -999999, 999999) }
 
 // result: 1 win, 0 draw, -1 loss. Free starter pieces absorb losses before any card burns.
-fun settle(w: Wallet, result: Int, placed: IntArray, alive: IntArray): Wallet {
+fun settle(w: Wallet, result: Int, placed: IntArray, alive: IntArray, foeElo: Int = 1000): Wallet {
     val cards = w.cards.mapIndexed { i, have -> maxOf(0, have - maxOf(0, placed[i] - alive[i] - minOf(placed[i], STARTER[i]))) }
-    val expected = 1 / (1 + Math.pow(10.0, (1000 - w.elo) / 400.0))
+    val expected = 1 / (1 + Math.pow(10.0, (foeElo - w.elo) / 400.0))
     val elo = w.elo + Math.round(32 * ((result + 1) / 2.0 - expected)).toInt()
     return w.copy(coins = w.coins + STAKE * (result + 1), cards = cards, elo = elo)
 }
