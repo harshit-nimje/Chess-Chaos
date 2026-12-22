@@ -55,17 +55,17 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
         save(if (scared) next.copy(scares = next.scares + 1, coins = next.coins + 30) else next)
     }
 
+    fun begin(first: Int) {
+        turn = first
+        pick = 0
+        playing = true
+    }
+
     fun reveal() {
         placed = counts(board, 1)
         if (net != null) { locked = true; return }
         board = autoFill(board, -1, Piece.entries.map { it.cap }, maxOf(12, points(placed)))
         begin(if ((0..1).random() == 0) 1 else -1)
-    }
-
-    fun begin(first: Int) {
-        turn = first
-        pick = 0
-        playing = true
     }
 
     fun move(m: Move) {
