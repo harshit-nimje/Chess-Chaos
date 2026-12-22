@@ -5,6 +5,17 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.*
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.Image
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.text.KeyboardOptions
@@ -21,17 +32,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.delay
 import java.time.LocalDate
 import kotlinx.coroutines.launch
 
-val Navy = Color(0xFF14213D)
-val Blue = Color(0xFF274C8F)
+val Navy = Color(0xFF171025)
+val Blue = Color(0xFF3B2A68)
 val Gold = Color(0xFFFFC93C)
-val Green = Color(0xFF4CAF50)
+val Green = Color(0xFF2F9E6E)
 val Grey = Color(0xFF6B7280)
 
 class MainActivity : ComponentActivity() {
@@ -53,42 +63,57 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable
-fun Label(text: String, size: Int = 16, color: Color = Color.White) =
-    Text(text, color = color, fontSize = size.sp, fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.Black, textAlign = TextAlign.Center)
+val Display = FontFamily(Font(R.font.jersey))
+val Body = FontFamily(Font(R.font.pixelify))
 
 @Composable
-fun Sprite(piece: Piece, size: Dp, color: Color = Color.White) = PixelArt(piece.art, size, color)
-
-@Composable
-fun Figure(v: Int, size: Dp, modifier: Modifier = Modifier) =
-    PixelArt(if (type(v) == KING) KING_ART else Piece.entries[type(v) - 1].art, size, if (v > 0) Ally else Enemy, modifier)
-
-@Composable
-fun PixelArt(art: List<String>, size: Dp, color: Color, modifier: Modifier = Modifier) = Canvas(modifier.size(size)) {
-    val px = this.size.width / 8
-    fun layer(c: Color, dx: Float, dy: Float) = art.forEachIndexed { y, row ->
-        row.forEachIndexed { x, ch ->
-            if (ch == '#') drawRect(c, Offset(x * px + dx, y * px + dy), Size(px + 1, px + 1))
-        }
-    }
-    val o = px / 2
-    listOf(-o to 0f, o to 0f, 0f to -o, 0f to o * 2).forEach { (dx, dy) -> layer(Color.Black, dx, dy) }
-    layer(color, 0f, 0f)
+fun Label(text: String, size: Int = 16, color: Color = Color.White) {
+    val big = size >= 18
+    Text(text, color = color, fontFamily = if (big) Display else Body, textAlign = TextAlign.Center,
+        fontSize = (if (big) size * 1.35f else size.toFloat()).sp, lineHeight = (size * 1.45f).sp,
+        style = TextStyle(shadow = Shadow(Color.Black, Offset(0f, 5f), 0f)))
 }
+
+// notched pixel bevel: dark rim with cut corners, lit top edge, shaded bottom lip
+fun Modifier.pixelBox(face: Color, lip: Float = 6f) = drawBehind {
+    val u = 3.dp.toPx()
+    val w = size.width
+    val h = size.height
+    fun r(c: Color, x: Float, y: Float, rw: Float, rh: Float) = drawRect(c, Offset(x, y), Size(rw, rh))
+    r(Color.Black, u, 0f, w - 2 * u, h)
+    r(Color.Black, 0f, u, w, h - 2 * u)
+    r(face, u, u, w - 2 * u, h - 2 * u)
+    r(Color.White.copy(alpha = .3f), 2 * u, u, w - 4 * u, u)
+    r(Color.Black.copy(alpha = .35f), u, h - u - lip.dp.toPx(), w - 2 * u, lip.dp.toPx())
+}
+
+// sheet rows: type 0..5 for blue, then red, then gold. 4 idle frames of 32x40 each
+@Composable
+fun PieceImage(type: Int, palette: Int, width: Dp, modifier: Modifier = Modifier) {
+    val sheet = ImageBitmap.imageResource(R.drawable.pieces)
+    val t by loop(1100)
+    Canvas(modifier.size(width, width * 1.25f)) {
+        drawImage(sheet, IntOffset((t * 4).toInt().coerceIn(0, 3) * 32, (palette * 6 + type - 1) * 40), IntSize(32, 40),
+            dstSize = IntSize(size.width.toInt(), size.height.toInt()), filterQuality = FilterQuality.None)
+    }
+}
+
+@Composable
+fun Sprite(piece: Piece, size: Dp, color: Color = Color.White) =
+    PieceImage(piece.ordinal + 1, if (color == Gold) 2 else 0, size)
+
+@Composable
+fun Figure(v: Int, size: Dp, modifier: Modifier = Modifier) = PieceImage(type(v), if (v > 0) 0 else 1, size, modifier)
 
 @Composable
 fun PixelButton(text: String, color: Color, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val down by source.collectIsPressedAsState()
     Box(
-        modifier.offset(y = if (down) 4.dp else 0.dp).background(Color.Black)
-            .padding(start = 3.dp, top = 3.dp, end = 3.dp, bottom = if (down) 3.dp else 7.dp)
-            .background(if (enabled) color else Grey)
-            .clickable(source, null, enabled = enabled, onClick = onClick).padding(14.dp),
+        modifier.offset(y = if (down) 4.dp else 0.dp).pixelBox(if (enabled) color else Grey, if (down) 2f else 7f)
+            .clickable(source, null, enabled = enabled) { beep(); onClick() }.padding(14.dp),
         contentAlignment = Alignment.Center,
-    ) { Label(text, 18, if (color == Gold && enabled) Navy else Color.White) }
+    ) { Label(text, 19, if (color == Gold && enabled) Navy else Color.White) }
 }
 
 @Composable
@@ -101,7 +126,11 @@ fun App(w: Wallet, save: (Wallet) -> Unit) {
         Box(Modifier.fillMaxSize().background(Navy).safeDrawingPadding()) { Battle(w, ranked, duel, save) { match = null; duel = null } }
         return
     }
-    Box(Modifier.fillMaxSize().background(Navy)) { PixelSky() }
+    Box(Modifier.fillMaxSize().background(Navy)) {
+        Image(ImageBitmap.imageResource(R.drawable.backdrop), null, Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop, filterQuality = FilterQuality.None)
+        PixelSky()
+    }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Label("STREAK ${w.streak}")
@@ -109,7 +138,9 @@ fun App(w: Wallet, save: (Wallet) -> Unit) {
             Label("${w.coins} COINS", color = Gold)
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (tab == 0) Home(w, save) { ranked, d -> duel = d; match = ranked } else Slots(w, save)
+            Crossfade(tab, animationSpec = tween(220), label = "tab") {
+                if (it == 0) Home(w, save) { ranked, d -> duel = d; match = ranked } else Slots(w, save)
+            }
         }
         Row(Modifier.fillMaxWidth()) {
             listOf("BATTLE", "SLOTS").forEachIndexed { i, name ->
@@ -135,7 +166,7 @@ fun Home(w: Wallet, save: (Wallet) -> Unit, battle: (Boolean, Duel?) -> Unit) {
             PixelButton("DEV: +500 COINS", Blue, Modifier.fillMaxWidth()) { save(w.copy(coins = w.coins + 500)) }
         }
         Column(
-            Modifier.fillMaxWidth().background(Blue).border(4.dp, Color.Black).padding(24.dp),
+            Modifier.fillMaxWidth().pixelBox(Blue.copy(alpha = .85f)).padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(Modifier.offset(y = (kotlin.math.sin(t * 6.283f) * 10).dp)) { Sprite(Piece.QUEEN, 140.dp, Gold) }

@@ -178,9 +178,25 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
         slide.snapTo(0f)
         slide.animateTo(1f, tween(260))
     }
+    // capture: shards fly from the square and the board shakes. reveal: enemy army drops in
+    val impact = remember { Animatable(1f) }
+    var pieces by remember { mutableIntStateOf(0) }
+    LaunchedEffect(board) {
+        val now = board.count { it != 0 }
+        val captured = playing && now < pieces
+        pieces = now
+        if (captured) {
+            beep(android.media.ToneGenerator.TONE_PROP_BEEP2, 120)
+            impact.snapTo(0f)
+            impact.animateTo(1f, tween(450))
+        }
+    }
+    val drop = remember { Animatable(0f) }
+    LaunchedEffect(playing) { if (playing) drop.animateTo(1f, spring(dampingRatio = .45f, stiffness = 120f)) }
     val hints = if (playing && turn == 1 && pick > 0) legal(board, 1).filter { it.from == pick - 1 }.map { it.to } else emptyList()
 
-    Column(Modifier.fillMaxSize().padding(8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
+    val quake = (kotlin.math.sin(impact.value * 40f) * (1 - impact.value) * 8).dp
+    Column(Modifier.fillMaxSize().offset(x = quake).padding(8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
         Label(
             when {
                 !joined -> "ROOM ${net?.room} - SHARE IT"
@@ -190,7 +206,7 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
                 else -> "SET YOUR ARMY  $time   ${points(counts(board, 1))}/$BUDGET"
             }, 18, if (time <= 5 && !playing) Enemy else Gold)
 
-        BoxWithConstraints(Modifier.fillMaxWidth().background(Color(0xFF6B4226)).border(3.dp, Color.Black).padding(6.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth().background(Color(0xFF3B2A68)).border(3.dp, Color.Black).padding(6.dp)) {
             val cell = maxWidth / 8
             Column {
                 for (y in 0..7) Row {
@@ -200,8 +216,8 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
                             pick == s + 1 && playing -> Gold
                             last?.from == s || last?.to == s -> Color(0xFFD8E06A)
                             !playing && !zone(1, s) -> Color(0xFF33415C)
-                            (x + y) % 2 == 0 -> Color(0xFF9BD770)
-                            else -> Color(0xFF6FB050)
+                            (x + y) % 2 == 0 -> Color(0xFFE9D9B6)
+                            else -> Color(0xFF8A6FB0)
                         }
                         Box(Modifier.size(cell).background(fill).clickable { tap(s) }.drawBehind {
                             if (s in hints) drawCircle(Color(0x99FFFFFF), size.width / 6)
@@ -218,12 +234,23 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
                 val x = from % 8 + (s % 8 - from % 8) * t
                 val y = from / 8 + (s / 8 - from / 8) * t
                 val hop = if (from == s) 0f else t * (1 - t) * -1.2f
-                Box(Modifier.offset(cell * x, cell * (y + hop)).size(cell).drawBehind {
+                val fall = if (v < 0 && playing) (1 - drop.value) * -4f else 0f
+                Box(Modifier.offset(cell * x, cell * (y + hop + fall)).size(cell).drawBehind {
                     drawOval(Color(0x55000000), Offset(size.width * .15f, size.height * .74f), Size(size.width * .7f, size.height * .2f))
                 }, Alignment.Center) {
-                    Figure(v, cell * .8f, Modifier.offset(y = if (pick == s + 1 && playing) bob.dp - 4.dp else (-3).dp))
+                    Figure(v, cell * .84f, Modifier.offset(y = if (pick == s + 1 && playing) bob.dp - 8.dp else (-6).dp))
                 }
             }
+            val hit = last?.to
+            if (hit != null && impact.value < 1f) Box(Modifier.offset(cell * (hit % 8), cell * (hit / 8)).size(cell).drawBehind {
+                val v = impact.value
+                for (i in 0..11) {
+                    val a = i * .5236f
+                    val d = size.width * (.2f + v * (if (i % 2 == 0) 1.1f else .7f))
+                    drawRect(if (i % 3 == 0) Color.White else Gold, Offset(center.x + kotlin.math.cos(a) * d, center.y + kotlin.math.sin(a) * d),
+                        Size(14f * (1 - v), 14f * (1 - v)))
+                }
+            })
         }
 
         if (!playing && result == null) {
@@ -231,8 +258,7 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
                 Piece.entries.forEach { p ->
                     val left = minOf(pool[p.ordinal], p.cap) - counts(board, 1)[p.ordinal]
                     Column(
-                        Modifier.weight(1f).background(if (pick == p.ordinal + 1) Gold else Blue)
-                            .border(3.dp, Color.Black).clickable { pick = p.ordinal + 1 }.padding(4.dp),
+                        Modifier.weight(1f).pixelBox(if (pick == p.ordinal + 1) Gold else Blue).clickable { pick = p.ordinal + 1 }.padding(4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Figure(p.ordinal + 1, 32.dp)
