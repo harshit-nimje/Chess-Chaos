@@ -1,7 +1,12 @@
 package com.pixelchess
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
@@ -147,6 +152,7 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
             }
         }
     }
+    LaunchedEffect(quitting) { if (quitting) { delay(3000); quitting = false } }
     BackHandler { if (result == null) quitting = true else if (synced || net == null) exit() }
 
     fun tap(s: Int) {
@@ -195,88 +201,122 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
     val hints = if (playing && turn == 1 && pick > 0) legal(board, 1).filter { it.from == pick - 1 }.map { it.to } else emptyList()
 
     val quake = (kotlin.math.sin(impact.value * 40f) * (1 - impact.value) * 4).dp
-    Column(Modifier.fillMaxSize().offset(x = quake).padding(8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
-        Label(
-            when {
-                !joined -> "ROOM ${net?.room} - SHARE IT"
-                playing -> if (inCheck(board, turn)) "CHECK!" else if (turn == 1) "YOUR MOVE" else "OPPONENT THINKING..."
-                locked || (hasKing && !both) -> "WAITING FOR OPPONENT..."
-                !hasKing -> "PLACE YOUR KING  $time"
-                else -> "SET YOUR ARMY  $time   ${points(counts(board, 1))}/$BUDGET"
-            }, 18, if (time <= 5 && !playing) Enemy else Gold)
+    val check = if (playing && inCheck(board, turn)) board.indexOf(turn * KING) else -1
+    val dot by animateFloatAsState(if (hints.isEmpty()) 0f else 1f, spring(.5f, 600f), label = "hint")
 
-        BoxWithConstraints(Modifier.fillMaxWidth().background(Color(0xFF3B2A68)).border(3.dp, Color.Black).padding(6.dp)) {
+    @Composable
+    fun PlayerBar(name: String, side: Int, elo: Int) {
+        val active = playing && turn == side && result == null
+        val edge by animateColorAsState(if (active) Gold else Steel, label = "turn")
+        Row(Modifier.fillMaxWidth().pixelBox(edge).padding(5.dp).pixelBox(Color(0xFF3A2C4F), 0f).padding(10.dp),
+            Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Stat(CUP, "$name $elo")
+            Label(if (playing) "ARMY ${points(counts(board, side))}" else if (side > 0) "${points(counts(board, 1))}/$BUDGET" else "HIDDEN", 18, Gold)
+        }
+    }
+
+    Column(Modifier.fillMaxSize().offset(x = quake).verticalScroll(rememberScrollState()).padding(8.dp),
+        Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
+        PlayerBar(if (net == null) "BOT" else "RIVAL", -1, foeElo)
+        Box(Modifier.pixelBox(Wood).padding(horizontal = 20.dp, vertical = 8.dp)) {
+            Label(
+                when {
+                    result != null -> "GAME OVER"
+                    !joined -> "ROOM ${net?.room} - SHARE IT"
+                    playing -> if (check >= 0) "CHECK!" else if (turn == 1) "YOUR MOVE" else "OPPONENT THINKING..."
+                    locked || (hasKing && !both) -> "WAITING FOR OPPONENT..."
+                    !hasKing -> "PLACE YOUR KING"
+                    else -> "SET YOUR ARMY"
+                }, 18, if (check >= 0) Enemy else Gold)
+        }
+        if (!playing && !locked && result == null) {
+            val left by animateFloatAsState(time / 30f, tween(1000, easing = LinearEasing), label = "clock")
+            Box(Modifier.fillMaxWidth().height(10.dp).background(Color.Black).padding(2.dp)) {
+                Box(Modifier.fillMaxWidth(left).fillMaxHeight().background(if (time <= 5) Enemy else Gold))
+            }
+        }
+
+        BoxWithConstraints(Modifier.fillMaxWidth().pixelBox(Steel).padding(8.dp)) {
             val cell = maxWidth / 8
             Column {
                 for (y in 0..7) Row {
                     for (x in 0..7) {
-                        val s = y * 8 + x
-                        val fill = when {
-                            pick == s + 1 && playing -> Gold
-                            last?.from == s || last?.to == s -> Color(0xFFD8E06A)
-                            !playing && !zone(1, s) -> Color(0xFF33415C)
-                            (x + y) % 2 == 0 -> Color(0xFFE9D9B6)
-                            else -> Color(0xFF8A6FB0)
+                        val sq = y * 8 + x
+                        val light = (x + y) % 2 == 0
+                        val base = if (light) Color(0xFFD9D3E3) else Color(0xFF6A5A8C)
+                        val mark = when {
+                            check == sq -> Enemy
+                            pick == sq + 1 && playing -> Gold
+                            last?.from == sq || last?.to == sq -> Gold.copy(alpha = .45f)
+                            !playing && !zone(1, sq) -> Navy.copy(alpha = .6f)
+                            else -> Color.Transparent
                         }
-                        Box(Modifier.size(cell).background(fill).clickable { tap(s) }.drawBehind {
-                            if (s in hints) drawCircle(Color(0x99FFFFFF), size.width / 6)
-                        })
+                        Box(Modifier.size(cell).background(base).background(mark)
+                            .clickable(remember { MutableInteractionSource() }, null) { tap(sq) }.drawBehind {
+                                if (sq in hints) {
+                                    if (board[sq] == 0) drawCircle(Color(0xCC171025), size.width / 7 * dot)
+                                    else drawCircle(Enemy, size.width * .45f * dot, style = Stroke(4.dp.toPx()))
+                                }
+                            })
                     }
                 }
             }
             // pieces drawn above all tiles so the sliding one is never hidden
-            for (s in 0..63) {
-                val v = board[s]
+            for (sq in 0..63) {
+                val v = board[sq]
                 if (v == 0) continue
-                val from = last?.takeIf { it.to == s }?.from ?: s
+                val from = last?.takeIf { it.to == sq }?.from ?: sq
                 val t = slide.value
-                val x = from % 8 + (s % 8 - from % 8) * t
-                val y = from / 8 + (s / 8 - from / 8) * t
-                val hop = if (from == s) 0f else t * (1 - t) * -1.2f
+                val x = from % 8 + (sq % 8 - from % 8) * t
+                val y = from / 8 + (sq / 8 - from / 8) * t
+                val hop = if (from == sq) 0f else t * (1 - t) * -1.2f
                 val fall = if (v < 0 && playing) (1 - drop.value) * -4f else 0f
                 Box(Modifier.offset(cell * x, cell * (y + hop + fall)).size(cell).drawBehind {
                     drawOval(Color(0x55000000), Offset(size.width * .15f, size.height * .74f), Size(size.width * .7f, size.height * .2f))
                 }, Alignment.Center) {
-                    Figure(v, cell * .84f, Modifier.offset(y = (-6).dp - if (pick == s + 1 && playing) lift else 0.dp))
+                    Figure(v, cell * .84f, Modifier.offset(y = (-6).dp - if (pick == sq + 1 && playing) lift else 0.dp))
                 }
             }
             val hit = last?.to
             if (hit != null && impact.value < 1f) Box(Modifier.offset(cell * (hit % 8), cell * (hit / 8)).size(cell).drawBehind {
                 val v = impact.value
-                for (i in 0..11) {
-                    val a = i * .5236f
-                    val d = size.width * (.2f + v * (if (i % 2 == 0) 1.1f else .7f))
-                    drawRect(if (i % 3 == 0) Color.White else Gold, Offset(center.x + kotlin.math.cos(a) * d, center.y + kotlin.math.sin(a) * d),
-                        Size(14f * (1 - v), 14f * (1 - v)))
+                for (i in 0..7) {
+                    val an = i * .7854f
+                    val r = size.width * (.2f + v * .8f)
+                    drawRect(Gold, Offset(center.x + kotlin.math.cos(an) * r, center.y + kotlin.math.sin(an) * r), Size(14f * (1 - v), 14f * (1 - v)))
                 }
             })
         }
+        PlayerBar("YOU", 1, w.elo)
 
         if (!playing && result == null) {
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp)) {
                 Piece.entries.forEach { p ->
                     val left = minOf(pool[p.ordinal], p.cap) - counts(board, 1)[p.ordinal]
-                    Column(
-                        Modifier.weight(1f).pixelBox(if (pick == p.ordinal + 1) Gold else Blue).clickable { pick = p.ordinal + 1 }.padding(4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
+                    val up by animateDpAsState(if (pick == p.ordinal + 1) (-4).dp else 0.dp, spring(.5f), label = "card")
+                    Column(Modifier.weight(1f).offset(y = up).press { pick = p.ordinal + 1 }
+                        .pixelBox(if (pick == p.ordinal + 1) Gold else Wood).padding(4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
                         Figure(p.ordinal + 1, 32.dp)
-                        Label("x$left", 12)
+                        Label("x$left", 14)
                         Label("${p.points}pt", 10)
                     }
                 }
             }
-            PixelButton("READY", Green, Modifier.fillMaxWidth(), hasKing && both && !locked) { reveal() }
+            PixelButton("READY", Gold, Modifier.fillMaxWidth(), hasKing && both && !locked, size = 24) { reveal() }
         }
         result?.let { r ->
             val burnt = placed.indices.sumOf { maxOf(0, placed[it] - counts(board, 1)[it] - STARTER[it]) }
-            Label(if (r > 0) "VICTORY!" else if (r < 0) "DEFEAT" else "DRAW", 32, if (r < 0) Enemy else Gold)
-            if (ranked) Label("COINS BACK ${STAKE * (r + 1)}   CARDS BURNT $burnt", 14)
-            else Label("PRACTICE: NOTHING LOST OR WON", 14)
-            if (scared) Label("THEY FLED! +30 COIN GIFT", 16, Gold)
+            Panel(if (r > 0) "VICTORY!" else if (r < 0) "DEFEAT" else "DRAW") {
+                if (ranked) {
+                    Stat(COIN, "COINS BACK ${STAKE * (r + 1)}", Gold)
+                    Label("CARDS BURNT $burnt", 14)
+                } else Label("PRACTICE: NOTHING LOST OR WON", 14)
+                if (scared) Label("THEY FLED! +30 COIN GIFT", 16, Gold)
+            }
             PixelButton("CONTINUE", Gold, Modifier.fillMaxWidth(), synced || net == null) { exit() }
         }
-        if (result == null) PixelButton(if (quitting) "TAP AGAIN TO RESIGN" else "RESIGN", Enemy, Modifier.fillMaxWidth()) {
+        if (result == null) PixelButton(if (quitting) "TAP AGAIN TO RESIGN" else "RESIGN", if (quitting) Enemy else Steel, size = 18) {
             if (quitting) {
                 if (net != null && !playing) { // nothing revealed yet: refund and leave
                     save(w.copy(coins = w.coins + STAKE))

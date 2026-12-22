@@ -1,5 +1,11 @@
 package com.pixelchess
 
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
+
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -80,17 +86,31 @@ fun Label(text: String, size: Int = 16, color: Color = Color.White) {
         style = TextStyle(shadow = Shadow(Color.Black, Offset(0f, 5f), 0f)))
 }
 
-// notched pixel bevel: dark rim with cut corners, lit top edge, shaded bottom lip
+// layered pixel bevel: ink rim, bright top-left, dark bottom-right, gloss; steel frames get rivets
 fun Modifier.pixelBox(face: Color, lip: Float = 6f) = drawBehind {
-    val u = 3.dp.toPx()
+    val u = 2.dp.toPx()
     val w = size.width
     val h = size.height
     fun r(c: Color, x: Float, y: Float, rw: Float, rh: Float) = drawRect(c, Offset(x, y), Size(rw, rh))
-    r(Color.Black, u, 0f, w - 2 * u, h)
-    r(Color.Black, 0f, u, w, h - 2 * u)
-    r(face, u, u, w - 2 * u, h - 2 * u)
-    r(Color.White.copy(alpha = .3f), 2 * u, u, w - 4 * u, u)
-    r(Color.Black.copy(alpha = .35f), u, h - u - lip.dp.toPx(), w - 2 * u, lip.dp.toPx())
+    fun cut(c: Color, i: Float) { r(c, i + u, i, w - 2 * (i + u), h - 2 * i); r(c, i, i + u, w - 2 * i, h - 2 * (i + u)) }
+    cut(Color(0xFF23121E), 0f)
+    cut(lerp(face, Color.White, .4f), u)
+    r(lerp(face, Color.Black, .35f), 3 * u, 3 * u, w - 4 * u, h - 4 * u)
+    r(face, 2 * u, 2 * u, w - 4 * u, h - 4 * u - lip.dp.toPx())
+    if (lip > 0) r(Color.White.copy(alpha = .14f), 3 * u, 3 * u, w - 6 * u, h * .35f)
+    if (face == Steel) for (x in listOf(3 * u, w - 6 * u)) for (y in listOf(3 * u, h - 6 * u - lip.dp.toPx())) {
+        r(Color(0xFF23121E), x, y, 3 * u, 3 * u); r(Color(0xFFD5D9E6), x, y, 2 * u, 2 * u)
+    }
+}
+
+// chunky logo lettering: ink outline + drop under a gold gradient
+@Composable
+fun Title(text: String) = Box {
+    val base = TextStyle(fontFamily = Display, fontSize = 52.sp, letterSpacing = 2.sp)
+    val ink = base.copy(color = Color(0xFF3A1A14), drawStyle = Stroke(18f, join = StrokeJoin.Round))
+    BasicText(text, Modifier.offset(y = 4.dp), style = ink)
+    BasicText(text, style = ink)
+    BasicText(text, style = base.copy(brush = Brush.verticalGradient(listOf(Color(0xFFFFF3A8), Color(0xFFFFC93C), Color(0xFFE08A1E)))))
 }
 
 // sheet rows: type 0..5 for blue, then red, then gold. 4 idle frames of 32x40 each
@@ -98,7 +118,7 @@ fun Modifier.pixelBox(face: Color, lip: Float = 6f) = drawBehind {
 fun PieceImage(type: Int, palette: Int, width: Dp, modifier: Modifier = Modifier) {
     val sheet = ImageBitmap.imageResource(R.drawable.pieces)
     Canvas(modifier.size(width, width * 1.25f)) {
-        drawImage(sheet, IntOffset(0, (palette * 6 + type - 1) * 40), IntSize(32, 40),
+        drawImage(sheet, IntOffset(0, (palette * 6 + type - 1) * 80), IntSize(64, 80),
             dstSize = IntSize(size.width.toInt(), size.height.toInt()), filterQuality = FilterQuality.None)
     }
 }
@@ -146,8 +166,6 @@ fun Panel(title: String, content: @Composable ColumnScope.() -> Unit) =
 val COIN = listOf("..####..", ".#oooo#.", "#oo##oo#", "#o#oo#o#", "#o#oo#o#", "#oo##oo#", ".#oooo#.", "..####..")
 val FLAME = listOf("...#....", "...##...", "..###.#.", ".##o###.", ".#ooo##.", "##ooo##.", ".#ooo#..", "..###...")
 val CUP = listOf("########", "#oooooo#", "#oooooo#", ".#oooo#.", "..#oo#..", "...##...", "..####..", ".######.")
-val CHEST = listOf(".######.", "#oooooo#", "#oooooo#", "########", "#oo##oo#", "#oo##oo#", "#oooooo#", "########")
-
 @Composable
 fun Icon(art: List<String>, size: Dp, main: Color = Gold, fill: Color = Color(0xFFE08A1E)) =
     Canvas(Modifier.size(size)) {
@@ -171,7 +189,11 @@ fun App(w: Wallet, save: (Wallet) -> Unit) {
     var duel by remember { mutableStateOf<Duel?>(null) }
     val ranked = match
     if (ranked != null) {
-        Box(Modifier.fillMaxSize().background(Navy).safeDrawingPadding()) { Battle(w, ranked, duel, save) { match = null; duel = null } }
+        Box(Modifier.fillMaxSize().background(Navy)) {
+            Image(ImageBitmap.imageResource(R.drawable.backdrop), null, Modifier.fillMaxSize(), alpha = .5f,
+                contentScale = ContentScale.Crop, filterQuality = FilterQuality.None)
+            Box(Modifier.safeDrawingPadding()) { Battle(w, ranked, duel, save) { match = null; duel = null } }
+        }
         return
     }
     val start: (Boolean, Duel?) -> Unit = { r, d -> rooms = false; duel = d; match = r }
@@ -220,14 +242,15 @@ fun Home(w: Wallet, save: (Wallet) -> Unit) {
     var taps by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
-        Box(Modifier.press { taps++ }) { Label("PIXEL CHESS", 32, Gold) }
+        Box(Modifier.press { taps++ }) { Title("PIXEL CHESS") }
         if (taps >= 5) { // dev mode: tap the title 5 times
             PixelButton("DEV: RESET ALL DATA", Enemy, Modifier.fillMaxWidth()) { save(Wallet()); taps = 0 }
             PixelButton("DEV: +500 COINS", Blue, Modifier.fillMaxWidth()) { save(w.copy(coins = w.coins + 500)) }
         }
-        Column(Modifier.fillMaxWidth().pixelBox(Steel).padding(8.dp).pixelBox(Color(0xFF1F2F5C), 0f).padding(16.dp),
+        Column(Modifier.fillMaxWidth().pixelBox(Steel).padding(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            PieceImage(1, 2, 120.dp)
+            Image(ImageBitmap.imageResource(R.drawable.arena), null, Modifier.fillMaxWidth().aspectRatio(192f / 112f),
+                filterQuality = FilterQuality.None)
             Box(Modifier.pixelBox(Wood).padding(horizontal = 28.dp, vertical = 6.dp)) { Label("ARENA 1", 18, Gold) }
             if (w.scares > 0) Label("SCARED OFF x${w.scares}", 14, Gold)
         }
@@ -248,7 +271,8 @@ fun Home(w: Wallet, save: (Wallet) -> Unit) {
         Panel("DAILY CHEST") {
             Row(Modifier.fillMaxWidth().press(ready) { beep(android.media.ToneGenerator.TONE_PROP_ACK, 150); save(claim(w, today)) }
                 .pixelBox(if (ready) Wood else Steel).padding(12.dp), Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
-                Icon(CHEST, 48.dp, Color(0xFF3A2012), if (ready) Gold else Grey)
+                Image(ImageBitmap.imageResource(R.drawable.chest), null, Modifier.size(72.dp, 60.dp), alpha = if (ready) 1f else .55f,
+                    filterQuality = FilterQuality.None)
                 Label(if (ready) "TAP TO OPEN" else "BACK TOMORROW", 18, if (ready) Gold else Color.White)
             }
         }
@@ -312,7 +336,7 @@ fun Slots(w: Wallet, save: (Wallet) -> Unit) {
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             Arrangement.spacedBy(20.dp), Alignment.CenterHorizontally) {
-            Label(if (big) "JACKPOT!" else "PIECE SLOTS", 32, Gold)
+            Title(if (big) "JACKPOT!" else "PIECE SLOTS")
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).pixelBox(Steel).padding(8.dp).pixelBox(Color(0xFFA8322D), 0f).padding(8.dp)) {
                     // bulbs chase only while spinning
