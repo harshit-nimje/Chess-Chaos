@@ -7,9 +7,9 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-// paste your Supabase project URL and publishable key (safe to ship; never the secret key)
-const val SERVER = ""
-const val SERVER_KEY = ""
+// publishable key, safe to ship; never put the secret key here
+const val SERVER = "https://vliklkkstpofkcmiuhne.supabase.co"
+const val SERVER_KEY = "sb_publishable_l3H-_k6OCZ1g6vOpayVlyw_vwLYI6ur"
 
 data class Duel(val room: String, val key: String, val host: Boolean)
 
