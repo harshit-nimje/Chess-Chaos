@@ -171,8 +171,7 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
         }
     }
 
-    val bob by rememberInfiniteTransition(label = "bob").animateFloat(
-        0f, -3f, infiniteRepeatable(tween(600), RepeatMode.Reverse), label = "bob")
+    val lift by animateDpAsState(if (pick > 0 && playing) 8.dp else 0.dp, spring(.5f, 600f), label = "lift")
     val slide = remember { Animatable(1f) }
     LaunchedEffect(last) {
         slide.snapTo(0f)
@@ -195,7 +194,7 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
     LaunchedEffect(playing) { if (playing) drop.animateTo(1f, spring(dampingRatio = .45f, stiffness = 120f)) }
     val hints = if (playing && turn == 1 && pick > 0) legal(board, 1).filter { it.from == pick - 1 }.map { it.to } else emptyList()
 
-    val quake = (kotlin.math.sin(impact.value * 40f) * (1 - impact.value) * 8).dp
+    val quake = (kotlin.math.sin(impact.value * 40f) * (1 - impact.value) * 4).dp
     Column(Modifier.fillMaxSize().offset(x = quake).padding(8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
         Label(
             when {
@@ -238,7 +237,7 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
                 Box(Modifier.offset(cell * x, cell * (y + hop + fall)).size(cell).drawBehind {
                     drawOval(Color(0x55000000), Offset(size.width * .15f, size.height * .74f), Size(size.width * .7f, size.height * .2f))
                 }, Alignment.Center) {
-                    Figure(v, cell * .84f, Modifier.offset(y = if (pick == s + 1 && playing) bob.dp - 8.dp else (-6).dp))
+                    Figure(v, cell * .84f, Modifier.offset(y = (-6).dp - if (pick == s + 1 && playing) lift else 0.dp))
                 }
             }
             val hit = last?.to

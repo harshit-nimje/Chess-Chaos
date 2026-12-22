@@ -37,6 +37,12 @@ import androidx.compose.ui.unit.*
 import kotlinx.coroutines.delay
 import java.time.LocalDate
 import kotlinx.coroutines.launch
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 
 val Navy = Color(0xFF171025)
 val Blue = Color(0xFF3B2A68)
@@ -91,9 +97,8 @@ fun Modifier.pixelBox(face: Color, lip: Float = 6f) = drawBehind {
 @Composable
 fun PieceImage(type: Int, palette: Int, width: Dp, modifier: Modifier = Modifier) {
     val sheet = ImageBitmap.imageResource(R.drawable.pieces)
-    val t by loop(1100)
     Canvas(modifier.size(width, width * 1.25f)) {
-        drawImage(sheet, IntOffset((t * 4).toInt().coerceIn(0, 3) * 32, (palette * 6 + type - 1) * 40), IntSize(32, 40),
+        drawImage(sheet, IntOffset(0, (palette * 6 + type - 1) * 40), IntSize(32, 40),
             dstSize = IntSize(size.width.toInt(), size.height.toInt()), filterQuality = FilterQuality.None)
     }
 }
@@ -105,20 +110,63 @@ fun Sprite(piece: Piece, size: Dp, color: Color = Color.White) =
 @Composable
 fun Figure(v: Int, size: Dp, modifier: Modifier = Modifier) = PieceImage(type(v), if (v > 0) 0 else 1, size, modifier)
 
+// press sinks fast, releases with a small spring; light haptic on tap
 @Composable
-fun PixelButton(text: String, color: Color, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+fun Modifier.press(enabled: Boolean = true, onClick: () -> Unit): Modifier {
     val source = remember { MutableInteractionSource() }
     val down by source.collectIsPressedAsState()
-    Box(
-        modifier.offset(y = if (down) 4.dp else 0.dp).pixelBox(if (enabled) color else Grey, if (down) 2f else 7f)
-            .clickable(source, null, enabled = enabled) { beep(); onClick() }.padding(14.dp),
-        contentAlignment = Alignment.Center,
-    ) { Label(text, 19, if (color == Gold && enabled) Navy else Color.White) }
+    val s by animateFloatAsState(if (down) .94f else 1f, spring(.45f, 700f), label = "press")
+    val haptic = LocalHapticFeedback.current
+    return scale(s).clickable(source, null, enabled = enabled) {
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); beep(); onClick()
+    }
 }
 
 @Composable
+fun PixelButton(text: String, color: Color, modifier: Modifier = Modifier, enabled: Boolean = true, sub: String? = null, size: Int = 19, onClick: () -> Unit) {
+    val ink = if (color == Gold && enabled) Navy else Color.White
+    Column(modifier.press(enabled, onClick).pixelBox(if (enabled) color else Grey, 7f).padding(14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Label(text, size, ink)
+        if (sub != null) Label(sub, 12, ink)
+    }
+}
+
+val Steel = Color(0xFF8D93A8)
+val Wood = Color(0xFF6B4128)
+
+@Composable
+fun Panel(title: String, content: @Composable ColumnScope.() -> Unit) =
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.pixelBox(Steel).padding(horizontal = 24.dp, vertical = 6.dp)) { Label(title, 18) }
+        Column(Modifier.fillMaxWidth().pixelBox(Steel).padding(6.dp).pixelBox(Color(0xFF3A2C4F), 0f).padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, content = content)
+    }
+
+val COIN = listOf("..####..", ".#oooo#.", "#oo##oo#", "#o#oo#o#", "#o#oo#o#", "#oo##oo#", ".#oooo#.", "..####..")
+val FLAME = listOf("...#....", "...##...", "..###.#.", ".##o###.", ".#ooo##.", "##ooo##.", ".#ooo#..", "..###...")
+val CUP = listOf("########", "#oooooo#", "#oooooo#", ".#oooo#.", "..#oo#..", "...##...", "..####..", ".######.")
+val CHEST = listOf(".######.", "#oooooo#", "#oooooo#", "########", "#oo##oo#", "#oo##oo#", "#oooooo#", "########")
+
+@Composable
+fun Icon(art: List<String>, size: Dp, main: Color = Gold, fill: Color = Color(0xFFE08A1E)) =
+    Canvas(Modifier.size(size)) {
+        val u = this.size.width / 8
+        art.forEachIndexed { y, row -> row.forEachIndexed { x, c ->
+            if (c != '.') drawRect(if (c == '#') main else fill, Offset(x * u, y * u), Size(u + 1, u + 1))
+        } }
+    }
+
+@Composable
+fun Stat(art: List<String>, text: String, color: Color = Color.White) =
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Icon(art, 18.dp); Label(text, 18, color)
+    }
+
+@Composable
 fun App(w: Wallet, save: (Wallet) -> Unit) {
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var rooms by remember { mutableStateOf(false) }
     var match by remember { mutableStateOf<Boolean?>(null) } // null = menu, true = ranked
     var duel by remember { mutableStateOf<Duel?>(null) }
     val ranked = match
@@ -126,72 +174,82 @@ fun App(w: Wallet, save: (Wallet) -> Unit) {
         Box(Modifier.fillMaxSize().background(Navy).safeDrawingPadding()) { Battle(w, ranked, duel, save) { match = null; duel = null } }
         return
     }
+    val start: (Boolean, Duel?) -> Unit = { r, d -> rooms = false; duel = d; match = r }
+    val coins by animateIntAsState(w.coins, tween(600), label = "coins")
+    val today = LocalDate.now().toEpochDay()
+    val used = if (w.stakeDay == today) w.stakes else 0
+    val stake = used < 3 && w.coins >= STAKE // caps how many coins the bot can be farmed for
+    BackHandler(rooms || tab != 0) { if (rooms) rooms = false else tab = 0 }
     Box(Modifier.fillMaxSize().background(Navy)) {
         Image(ImageBitmap.imageResource(R.drawable.backdrop), null, Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop, filterQuality = FilterQuality.None)
         PixelSky()
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Label("STREAK ${w.streak}")
-            Label("ELO ${w.elo}")
-            Label("${w.coins} COINS", color = Gold)
+        Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.SpaceBetween) {
+            Stat(FLAME, "STREAK ${w.streak}")
+            Stat(CUP, "ELO ${w.elo}")
+            Stat(COIN, "$coins", Gold)
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            Crossfade(tab, animationSpec = tween(220), label = "tab") {
-                if (it == 0) Home(w, save) { ranked, d -> duel = d; match = ranked } else Slots(w, save)
+            Crossfade(tab, animationSpec = tween(180), label = "tab") {
+                if (it == 0) Home(w, save) else Slots(w, save)
+            }
+            if (rooms) Box(Modifier.fillMaxSize().background(Color(0xCC000000)).clickable { rooms = false }.padding(16.dp), Alignment.BottomCenter) {
+                Box(Modifier.clickable(remember { MutableInteractionSource() }, null) {}) {
+                    Panel("DUEL") { DuelMenu(w, save, start) }
+                }
             }
         }
-        Row(Modifier.fillMaxWidth()) {
-            listOf("BATTLE", "SLOTS").forEachIndexed { i, name ->
-                PixelButton(name, if (tab == i) Blue else Navy, Modifier.weight(1f)) { tab = i }
-            }
+        Row(Modifier.fillMaxWidth().background(Color(0xFF4B4F66)).padding(8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            PixelButton(if (tab == 0) "SLOTS" else "BATTLE", Steel, Modifier.weight(1f), size = 18) { tab = 1 - tab; rooms = false }
+            if (tab == 0) {
+                PixelButton("PLAY", Gold, Modifier.weight(1.7f), sub = if (stake) "$STAKE COINS · ${3 - used} LEFT" else "PRACTICE · FREE", size = 30) {
+                    if (stake) save(w.copy(coins = w.coins - STAKE, stakeDay = today, stakes = used + 1))
+                    start(stake, null)
+                }
+                PixelButton("ROOM", Steel, Modifier.weight(1f), size = 18) { rooms = !rooms }
+            } else PixelButton("SLOTS", Gold, Modifier.weight(1f), size = 18) {}
         }
     }
 }
 
 @Composable
-fun Home(w: Wallet, save: (Wallet) -> Unit, battle: (Boolean, Duel?) -> Unit) {
+fun Home(w: Wallet, save: (Wallet) -> Unit) {
     val today = LocalDate.now().toEpochDay()
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        var taps by remember { mutableIntStateOf(0) }
-        val t by loop(1600)
-        Box(Modifier.pulse().clickable { taps++; beep() }) { Label("PIXEL CHESS", 32, Gold) }
+    var taps by remember { mutableIntStateOf(0) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
+        Box(Modifier.press { taps++ }) { Label("PIXEL CHESS", 32, Gold) }
         if (taps >= 5) { // dev mode: tap the title 5 times
             PixelButton("DEV: RESET ALL DATA", Enemy, Modifier.fillMaxWidth()) { save(Wallet()); taps = 0 }
             PixelButton("DEV: +500 COINS", Blue, Modifier.fillMaxWidth()) { save(w.copy(coins = w.coins + 500)) }
         }
-        Column(
-            Modifier.fillMaxWidth().pixelBox(Blue.copy(alpha = .85f)).padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Box(Modifier.offset(y = (kotlin.math.sin(t * 6.283f) * 10).dp)) { Sprite(Piece.QUEEN, 140.dp, Gold) }
-            Label("ARENA 1")
+        Column(Modifier.fillMaxWidth().pixelBox(Steel).padding(8.dp).pixelBox(Color(0xFF1F2F5C), 0f).padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            PieceImage(1, 2, 120.dp)
+            Box(Modifier.pixelBox(Wood).padding(horizontal = 28.dp, vertical = 6.dp)) { Label("ARENA 1", 18, Gold) }
             if (w.scares > 0) Label("SCARED OFF x${w.scares}", 14, Gold)
         }
-        val used = if (w.stakeDay == today) w.stakes else 0
-        val ranked = used < 3 && w.coins >= STAKE // caps how many coins the bot can be farmed for
-        PixelButton(if (ranked) "BATTLE - $STAKE COINS (${3 - used} LEFT)" else "PRACTICE (FREE)", Gold, Modifier.fillMaxWidth().pulse()) {
-            if (ranked) save(w.copy(coins = w.coins - STAKE, stakeDay = today, stakes = used + 1))
-            battle(ranked, null)
-        }
-        DuelMenu(w, save, battle)
-        val ready = today > w.lastDay
-        PixelButton(if (ready) "OPEN DAILY CHEST" else "CHEST: BACK TOMORROW", Green, Modifier.fillMaxWidth().pulse(ready), ready) {
-            beep(android.media.ToneGenerator.TONE_PROP_ACK, 150)
-            save(claim(w, today))
-        }
-        Label("YOUR DECK")
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            Piece.entries.forEach {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Sprite(it, 40.dp)
-                    Label("x${w.cards[it.ordinal]}")
+        Panel("YOUR DECK") {
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
+                Piece.entries.forEach {
+                    var up by remember { mutableStateOf(false) }
+                    val y by animateDpAsState(if (up) (-8).dp else 0.dp, spring(.4f), finishedListener = { _ -> up = false }, label = "card")
+                    Column(Modifier.weight(1f).press { up = true }.pixelBox(Wood).padding(vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.offset(y = y)) { Sprite(it, 36.dp, Gold) }
+                        Label("x${w.cards[it.ordinal]}")
+                    }
                 }
+            }
+        }
+        val ready = today > w.lastDay
+        Panel("DAILY CHEST") {
+            Row(Modifier.fillMaxWidth().press(ready) { beep(android.media.ToneGenerator.TONE_PROP_ACK, 150); save(claim(w, today)) }
+                .pixelBox(if (ready) Wood else Steel).padding(12.dp), Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+                Icon(CHEST, 48.dp, Color(0xFF3A2012), if (ready) Gold else Grey)
+                Label(if (ready) "TAP TO OPEN" else "BACK TOMORROW", 18, if (ready) Gold else Color.White)
             }
         }
     }
@@ -232,56 +290,65 @@ fun Slots(w: Wallet, save: (Wallet) -> Unit) {
     var drops by remember { mutableStateOf<List<Drop>>(emptyList()) }
     var stopped by remember { mutableIntStateOf(3) }
     var shot by remember { mutableIntStateOf(0) }
-    val spinning by loop(360)
-    val lights by loop(600)
-    val shake = remember { Animatable(0f) }
+    val reels = remember { List(3) { Animatable(0f) } }
+    val lever = remember { Animatable(0f) }
+    val haptic = LocalHapticFeedback.current
     LaunchedEffect(drops) {
         if (drops.isEmpty()) return@LaunchedEffect
-        for (i in 1..3) {
-            // the last reel hangs longer
-            repeat(if (i == 3) 16 else 9) { delay(80); beep(ms = 15) }
-            stopped = i
-            beep(android.media.ToneGenerator.TONE_PROP_ACK, 90)
-            shake.snapTo(14f)
-            shake.animateTo(0f, spring(dampingRatio = .2f))
+        launch { lever.animateTo(1f, tween(140)); lever.animateTo(0f, spring(.45f, 300f)) }
+        reels.forEachIndexed { i, reel ->
+            launch {
+                reel.snapTo(12f + i * 6)
+                // slight overshoot = reel settling into its detent; last one hangs longer
+                reel.animateTo(0f, tween(1000 + i * 400, easing = CubicBezierEasing(.2f, .6f, .35f, 1.04f)))
+                stopped = i + 1
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                beep(ms = 30)
+                if (i == 2 && drops.any { it.piece == Piece.QUEEN || it.count == 3 }) shot++
+            }
         }
-        shot++
     }
     val big = stopped == 3 && drops.any { it.piece == Piece.QUEEN || it.count == 3 }
     Box(Modifier.fillMaxSize()) {
-        Column(
-            Modifier.fillMaxSize().offset(x = shake.value.dp).verticalScroll(rememberScrollState()).padding(16.dp),
-            Arrangement.spacedBy(20.dp), Alignment.CenterHorizontally,
-        ) {
-            Box(Modifier.pulse(big)) { Label(if (big) "JACKPOT!!" else "PIECE SLOTS", 32, Gold) }
-            Column(Modifier.background(Color(0xFFB3261E)).border(5.dp, Color.Black).padding(10.dp)) {
-                @Composable fun Bulbs() = Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                    repeat(11) { Box(Modifier.size(10.dp).background(if ((it + (lights * 2).toInt()) % 2 == 0) Gold else Color.White)) }
-                }
-                Bulbs()
-                Row(Modifier.padding(vertical = 10.dp), Arrangement.spacedBy(8.dp)) {
-                    repeat(3) { i ->
-                        val rolling = i >= stopped
-                        Column(
-                            Modifier.weight(1f).height(150.dp).clipToBounds().background(Color(0xFFFFF4D6)).border(4.dp, Color.Black),
-                            Arrangement.Center, Alignment.CenterHorizontally,
-                        ) {
-                            if (rolling) Column(Modifier.wrapContentHeight(unbounded = true).offset(y = (spinning * 80).dp)) {
-                                for (k in 0..4) Box(Modifier.height(80.dp), Alignment.Center) {
-                                    Sprite(Piece.entries[(k + i * 2 + 5) % 5], 56.dp, Blue)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            Arrangement.spacedBy(20.dp), Alignment.CenterHorizontally) {
+            Label(if (big) "JACKPOT!" else "PIECE SLOTS", 32, Gold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).pixelBox(Steel).padding(8.dp).pixelBox(Color(0xFFA8322D), 0f).padding(8.dp)) {
+                    // bulbs chase only while spinning
+                    val chase = if (stopped < 3) { val t by loop(400); (t * 2).toInt() } else 0
+                    @Composable fun Bulbs() = Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                        repeat(10) { Box(Modifier.size(9.dp).background(if ((it + chase) % 2 == 0) Gold else Color(0xFFFFF4D6))) }
+                    }
+                    Bulbs()
+                    Row(Modifier.padding(vertical = 8.dp), Arrangement.spacedBy(6.dp)) {
+                        reels.forEachIndexed { i, reel ->
+                            Column(Modifier.weight(1f).pixelBox(Steel, 0f).padding(5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(Modifier.fillMaxWidth().height(110.dp).background(Wood).clipToBounds(), Alignment.Center) {
+                                    val base = kotlin.math.floor(reel.value).toInt()
+                                    for (j in base..base + 1) {
+                                        val piece = if (j == 0) drops.getOrNull(i)?.piece ?: listOf(Piece.PAWN, Piece.BISHOP, Piece.ROOK)[i]
+                                            else Piece.entries[(j + i * 2).mod(5)]
+                                        Box(Modifier.offset(y = ((j - reel.value) * 110).dp)) { Sprite(piece, 60.dp, Gold) }
+                                    }
                                 }
-                            } else {
-                                val d = drops.getOrNull(i)
-                                Sprite(d?.piece ?: Piece.entries[i * 2], 64.dp, Blue)
-                                Label(if (d == null) "?" else "x${d.count}", 24, Navy)
+                                val d = drops.getOrNull(i)?.takeIf { i < stopped }
+                                val pop by animateFloatAsState(if (d != null) 1f else .8f, spring(.35f), label = "count")
+                                Box(Modifier.scale(pop)) { Label(if (d == null) "?" else "x${d.count}", 22, Gold) }
                             }
                         }
                     }
+                    Bulbs()
                 }
-                Bulbs()
+                Box(Modifier.width(22.dp).height(110.dp)) {
+                    val y = (lever.value * 70).dp
+                    Box(Modifier.align(Alignment.BottomCenter).width(6.dp).height(90.dp - y).background(Steel))
+                    Box(Modifier.offset(y = y).size(22.dp).pixelBox(Enemy, 3f))
+                }
             }
             val can = w.coins >= SPIN_COST && stopped == 3
-            PixelButton("SPIN! - $SPIN_COST", Gold, Modifier.fillMaxWidth().pulse(can), can) {
+            PixelButton("SPIN! - $SPIN_COST", Gold, Modifier.fillMaxWidth(), can,
+                sub = if (w.coins < SPIN_COST) "NEED ${SPIN_COST - w.coins} MORE COINS" else null, size = 24) {
                 spin(w)?.let { (next, result) ->
                     save(next) // saved before the animation, so killing the app can't reroll
                     stopped = 0
@@ -289,7 +356,7 @@ fun Slots(w: Wallet, save: (Wallet) -> Unit) {
                 }
             }
             // odds shown openly: must match spin()
-            Label("COPIES: 1 (60%)  2 (30%)  3 (10%)\nSLOT 2: KNIGHT/BISHOP 50/50\nSLOT 3: ROOK 80%  QUEEN 20% (x1)", 12)
+            Panel("ODDS") { Label("COPIES: 1 (60%)  2 (30%)  3 (10%)\nSLOT 2: KNIGHT/BISHOP 50/50\nSLOT 3: ROOK 80%  QUEEN 20% (x1)", 12) }
         }
         Burst(shot)
     }
