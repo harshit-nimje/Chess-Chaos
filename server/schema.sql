@@ -49,7 +49,7 @@ begin
     'myArmy', (case when host then d.harmy else d.garmy end) is not null,
     'foeArmy', case when d.harmy is not null and d.garmy is not null then case when host then d.garmy else d.harmy end end,
     'moves', d.moves,
-    'quit', d.quit = case when host then -1 else 1 end,
+    'quit', coalesce(d.quit = case when host then -1 else 1 end, false),
     'gone', coalesce((case when host then d.gseen else d.hseen end) < now() - interval '45 seconds', false));
 end $$;
 grant execute on function duel to anon;

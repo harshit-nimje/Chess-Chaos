@@ -1,7 +1,5 @@
 package com.pixelchess
 
-import android.media.AudioManager
-import android.media.ToneGenerator
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.*
@@ -26,12 +24,16 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.unit.dp
+import android.view.HapticFeedbackConstants
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.delay
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
-private val tone by lazy { runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 50) }.getOrNull() }
-fun beep(kind: Int = ToneGenerator.TONE_PROP_BEEP, ms: Int = 40) { tone?.startTone(kind, ms) }
 
 @Composable
 fun loop(ms: Int): State<Float> = rememberInfiniteTransition(label = "loop")
@@ -93,29 +95,83 @@ fun Modifier.shine(on: Boolean): Modifier {
     }
 }
 
-// full-screen chest opening: shake, burst, count up
+// three taps crack the chest, then loot pops one card at a time and the total counts up
 @Composable
-fun Reward(coins: Int, done: () -> Unit) {
-    val t = remember { Animatable(0f) }
+fun Reward(coins: Int, streak: Int, done: () -> Unit) {
+    var hits by remember { mutableIntStateOf(0) }
+    var cards by remember { mutableIntStateOf(0) }
+    val drop = remember { Animatable(-900f) }
+    val shake = remember { Animatable(0f) }
+    val lid = remember { Animatable(0f) }
+    val total = remember { Animatable(0f) }
     val spin = loop(5000)
-    LaunchedEffect(Unit) { t.animateTo(1f, tween(1800, easing = LinearEasing)) }
-    BackHandler { done() }
-    val open = t.value > .4f
-    val after = ((t.value - .4f) / .6f).coerceIn(0f, 1f)
-    Box(Modifier.fillMaxSize().background(Color(0xF0F08A12)).clickable { if (t.value >= 1f) done() }, Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) { if (open) rays(center, spin.value, Color(0x55FFF27A)) }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Image(ImageBitmap.imageResource(R.drawable.chest), null, Modifier.size(192.dp, 160.dp).graphicsLayer {
-                rotationZ = if (open) 0f else sin(t.value * 90f) * t.value * 30f
-                scaleX = if (open) 1.3f - after * .3f else 1f
-                scaleY = scaleX
-            }, filterQuality = FilterQuality.None)
-            if (open) {
-                Label("+${(coins * after).toInt()} COINS", 36, Gold)
-                if (after >= 1f) Label("TAP TO COLLECT", 18)
+    val view = LocalView.current
+    val loot = listOf("DAILY" to "+100", "STREAK BONUS" to "+${coins - 100}", "DAY STREAK" to "$streak")
+    LaunchedEffect(Unit) {
+        drop.animateTo(0f, spring(.5f, 200f))
+        Sfx.play("stop", .7f)
+    }
+    LaunchedEffect(hits) {
+        if (hits == 0) return@LaunchedEffect
+        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        Sfx.play("rattle", .7f + hits * .2f)
+        shake.snapTo(1f)
+        shake.animateTo(0f, tween(300 + hits * 120))
+        if (hits < 3) return@LaunchedEffect
+        Sfx.play("riser", 1.6f)
+        lid.animateTo(.12f, tween(850))
+        Sfx.play("open")
+        lid.animateTo(1f, spring(.4f, 300f))
+        delay(400)
+        repeat(3) { cards++; Sfx.play("card", 1f + it * .2f); delay(450) }
+        var n = 0
+        total.animateTo(coins.toFloat(), tween(1300)) {
+            if ((value / 9).toInt() != n) { n = (value / 9).toInt(); Sfx.play("coin", .8f + value / coins * .7f) }
+        }
+        Sfx.play("win")
+    }
+    Dialog(done, DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color(0xF5101850)).clickable(remember { MutableInteractionSource() }, null) { if (hits < 3) hits++ }, Alignment.Center) {
+            Canvas(Modifier.fillMaxSize()) { rays(center, spin.value, Color(0xFFFFF27A).copy(alpha = (hits * .03f + lid.value * .2f).coerceIn(0f, .3f))) }
+            Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Canvas(Modifier.size(220.dp, 190.dp).graphicsLayer {
+                    translationY = drop.value
+                    rotationZ = sin(shake.value * 45f) * shake.value * (4f + hits * 3f)
+                }) {
+                    val u = size.width / 22f
+                    val o = lid.value.coerceAtLeast(0f)
+                    fun block(c: Color, x: Float, y: Float, w: Float, h: Float) {
+                        drawRect(Color(0xFF07112E), Offset((x - .5f) * u, (y - .5f) * u), Size((w + 1) * u, (h + 1) * u))
+                        drawRect(c, Offset(x * u, y * u), Size(w * u, h * u))
+                        drawRect(Color.Black.copy(alpha = .28f), Offset((x + w * .8f) * u, y * u), Size(w * .2f * u, h * u))
+                    }
+                    if (o > 0f) block(Color(0xFFFFF27A), 3f, 10f - o * 4f, 16f, o * 4f)
+                    block(Color(0xFF9B5A2A), 2f, 10f, 18f, 8f)
+                    for (x in listOf(4f, 16f)) block(Color(0xFFFFC93C), x, 10f, 2f, 8f)
+                    val h = 6f - o * 3f
+                    val y = 10f - h - o * 6f
+                    block(Color(0xFFB8702F), 2f, y, 18f, h)
+                    for (x in listOf(4f, 16f)) block(Color(0xFFFFC93C), x, y, 2f, h)
+                    block(Color(0xFFE8ECF5), 9.5f, 9f - o * 9f, 3f, 3f)
+                    if (o > .12f) boom((lid.value - .12f) * 1.1f, size.width)
+                }
+                if (hits < 3) Label(listOf("TAP THE CHEST", "AGAIN!", "ONE MORE!")[hits], 26, Gold)
+                else {
+                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                        loot.forEachIndexed { i, (name, value) ->
+                            val k by animateFloatAsState(if (cards > i) 1f else 0f, spring(.4f, 400f), label = "loot")
+                            Column(Modifier.weight(1f).graphicsLayer { scaleX = k; scaleY = k }.pixelBox(RARITY[i + 2]).padding(vertical = 14.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally) {
+                                Label(value, 24, Gold)
+                                Label(name, 10)
+                            }
+                        }
+                    }
+                    Label("${total.value.toInt()} COINS", 36, Gold)
+                    if (total.value >= coins) PixelButton("COLLECT", Gold, Modifier.fillMaxWidth(), size = 26) { done() }
+                }
             }
         }
-        Canvas(Modifier.size(160.dp)) { if (open) boom(after, size.width) }
     }
 }
 

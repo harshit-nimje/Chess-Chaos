@@ -62,6 +62,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        Sfx.init(this)
+        volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         val prefs = getSharedPreferences("wallet", MODE_PRIVATE)
         val s = prefs.getString("w", null)?.split(",")?.map { it.toLong() }
         val start = if (s == null) Wallet() else
@@ -92,14 +94,15 @@ fun Label(text: String, size: Int = 16, color: Color = Color.White) {
 }
 
 // chunky mobile-game bevel: ink rim, deep lip, gradient face, gloss
-fun Modifier.pixelBox(face: Color, lip: Float = 6f) = drawBehind {
+fun Modifier.pixelBox(face: Color, lip: Float = 6f, sink: () -> Float = { 0f }) = drawBehind {
+    val d = sink() * 7.dp.toPx()
     val u = 2.dp.toPx()
     val l = lip.dp.toPx()
     fun r(b: Brush, i: Float, h: Float, c: Float) =
-        drawRoundRect(b, Offset(i, i), Size(size.width - 2 * i, h), CornerRadius(c.dp.toPx()))
+        drawRoundRect(b, Offset(i, i + d), Size(size.width - 2 * i, h), CornerRadius(c.dp.toPx()))
     fun solid(c: Color) = Brush.verticalGradient(listOf(c, c))
-    r(solid(Color(0xFF07112E)), 0f, size.height, 14f)
-    r(solid(lerp(face, Color.Black, .45f)), u, size.height - 2 * u, 12f)
+    r(solid(Color(0xFF07112E)), 0f, size.height - d, 14f)
+    r(solid(lerp(face, Color.Black, .45f)), u, size.height - 2 * u - d, 12f)
     r(Brush.verticalGradient(listOf(lerp(face, Color.White, .3f), face)), u, size.height - 2 * u - l, 12f)
     if (lip > 0) r(solid(Color.White.copy(alpha = .2f)), 2 * u, size.height * .3f, 9f)
 }
@@ -134,25 +137,39 @@ fun Sprite(piece: Piece, size: Dp, color: Color = Color.White) =
 @Composable
 fun Figure(v: Int, size: Dp, modifier: Modifier = Modifier) = PieceImage(type(v), if (v > 0) 0 else 1, size, modifier)
 
-// press sinks fast, releases with a small spring; light haptic on tap
+// sinks on touch, springs back on release, with a different click and haptic for each
 @Composable
-fun Modifier.press(enabled: Boolean = true, onClick: () -> Unit): Modifier {
+fun Modifier.press(enabled: Boolean = true, push: Animatable<Float, AnimationVector1D> = remember { Animatable(0f) }, onClick: () -> Unit): Modifier {
     val source = remember { MutableInteractionSource() }
-    val down by source.collectIsPressedAsState()
-    val s by animateFloatAsState(if (down) .94f else 1f, spring(.45f, 700f), label = "press")
-    val haptic = LocalHapticFeedback.current
-    return scale(s).clickable(source, null, enabled = enabled) {
-        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); beep(); onClick()
+    val view = androidx.compose.ui.platform.LocalView.current
+    LaunchedEffect(source) {
+        source.interactions.collect {
+            if (it is androidx.compose.foundation.interaction.PressInteraction.Press) {
+                Sfx.play("down")
+                view.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                push.animateTo(1f, tween(50))
+            } else push.animateTo(0f, spring(.35f, 700f))
+        }
+    }
+    return graphicsLayer { scaleX = 1f - push.value * .03f; scaleY = scaleX }.clickable(source, null, enabled = enabled) {
+        Sfx.play("up")
+        view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+        onClick()
     }
 }
 
 @Composable
 fun PixelButton(text: String, color: Color, modifier: Modifier = Modifier, enabled: Boolean = true, sub: String? = null, size: Int = 19, onClick: () -> Unit) {
     val ink = Color.White
-    Column(modifier.press(enabled, onClick).pixelBox(if (enabled) (if (color == Gold) Color(0xFFFFAE12) else color) else Grey, 7f).shine(color == Gold && enabled).padding(14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        Label(text, size, ink)
-        if (sub != null) Label(sub, 12, ink)
+    val push = remember { Animatable(0f) }
+    Box(modifier.press(enabled, push, onClick)
+        .pixelBox(if (enabled) (if (color == Gold) Color(0xFFFFAE12) else color) else Grey, 10f) { push.value }
+        .shine(color == Gold && enabled), Alignment.Center, propagateMinConstraints = true) {
+        Column(Modifier.graphicsLayer { translationY = push.value * 7.dp.toPx() }.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Label(text, size, ink)
+            if (sub != null) Label(sub, 12, ink)
+        }
     }
 }
 
@@ -271,7 +288,7 @@ fun Home(w: Wallet, save: (Wallet) -> Unit) {
         }
         val ready = today > w.lastDay
         Panel("DAILY CHEST") {
-            Row(Modifier.fillMaxWidth().press(ready) { beep(android.media.ToneGenerator.TONE_PROP_ACK, 150); val next = claim(w, today); gain = next.coins - w.coins; save(next) }
+            Row(Modifier.fillMaxWidth().press(ready) { val next = claim(w, today); gain = next.coins - w.coins; save(next) }
                 .pixelBox(if (ready) Wood else Steel).padding(12.dp), Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
                 Image(ImageBitmap.imageResource(R.drawable.chest), null, Modifier.size(72.dp, 60.dp), alpha = if (ready) 1f else .55f,
                     filterQuality = FilterQuality.None)
@@ -279,7 +296,7 @@ fun Home(w: Wallet, save: (Wallet) -> Unit) {
             }
         }
     }
-    if (gain > 0) Reward(gain) { gain = 0 }
+    if (gain > 0) Reward(gain, w.streak) { gain = 0 }
 }
 
 @Composable
@@ -327,11 +344,15 @@ fun Slots(w: Wallet, save: (Wallet) -> Unit) {
             launch {
                 reel.snapTo(12f + i * 6)
                 // slight overshoot = reel settling into its detent; last one hangs longer
-                reel.animateTo(0f, tween(1000 + i * 400, easing = CubicBezierEasing(.2f, .6f, .35f, 1.04f)))
+                if (i == 2) launch { delay(1300); Sfx.play("riser", 1.1f) }
+                var step = 0
+                reel.animateTo(0f, tween(1000 + i * 400 + i / 2 * 1100, easing = CubicBezierEasing(.15f, .6f, .25f, 1.03f))) {
+                    if (value.toInt() != step) { step = value.toInt(); Sfx.play("tick", .8f + i * .2f) }
+                }
                 stopped = i + 1
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                beep(ms = 30)
-                if (i == 2 && drops.any { it.piece == Piece.QUEEN || it.count == 3 }) shot++
+                Sfx.play("stop", 1f + i * .15f)
+                if (i == 2 && drops.any { it.piece == Piece.QUEEN || it.count == 3 }) { shot++; Sfx.play("open") } else if (i == 2) Sfx.play("win")
             }
         }
     }
@@ -350,7 +371,8 @@ fun Slots(w: Wallet, save: (Wallet) -> Unit) {
                     Bulbs()
                     Row(Modifier.padding(vertical = 8.dp), Arrangement.spacedBy(6.dp)) {
                         reels.forEachIndexed { i, reel ->
-                            Column(Modifier.weight(1f).pixelBox(Steel, 0f).padding(5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            val flash = if (i == 2 && stopped == 2) { val t by loop(240); t > .5f } else false
+                            Column(Modifier.weight(1f).pixelBox(if (flash) Gold else Steel, 0f).padding(5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Box(Modifier.fillMaxWidth().height(110.dp).background(Wood).clipToBounds(), Alignment.Center) {
                                     val base = kotlin.math.floor(reel.value).toInt()
                                     for (j in base..base + 1) {
