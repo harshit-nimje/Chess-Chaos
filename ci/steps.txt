@@ -1,0 +1,7 @@
+prefs 500,0,0,2,2,2,1,1,1000,0,0,0
+launch
+sleep 8
+shot home
+tap 540 2250     # play
+sleep 4
+shot battle
