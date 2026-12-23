@@ -19,11 +19,19 @@ object Sfx {
 
     fun init(c: Context) {
         if (bank.isNotEmpty()) return
-        R.raw::class.java.fields.filterNot { it.name.startsWith("music_") }
+        R.raw::class.java.fields.filterNot { it.name.startsWith("bgm") }
             .groupBy { it.name.substringBeforeLast('_') }.forEach { (name, files) ->
                 bank[name] = files.sortedBy { it.name.substringAfterLast('_').toInt() }
                     .map { pool.load(c.applicationContext, it.getInt(null), 1) }
             }
+        var ready = 0
+        val total = bank.values.sumOf { it.size }
+        pool.setOnLoadCompleteListener { _, _, status ->
+            if (status != 0) return@setOnLoadCompleteListener
+            // silent pass over the short cues so the first real tap is not the first decode
+            if (++ready == total) listOf("click", "place", "lift", "tick", "coin")
+                .forEach { name -> bank[name]?.forEach { pool.play(it, 0f, 0f, 0, 0, 1f) } }
+        }
     }
 
     // `at` picks one variant, for rising sequences; otherwise random, never the same twice in a row

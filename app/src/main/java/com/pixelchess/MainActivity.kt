@@ -7,6 +7,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 
 import android.os.Bundle
+import androidx.activity.SystemBarStyle
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.activity.ComponentActivity
@@ -59,10 +62,14 @@ val Grey = Color(0xFF6B7280)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
         Settings.load(this)
         Sfx.init(this)
-        Music.init(this)
+        Music.bind(this)
+        Music.update()
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         val prefs = getSharedPreferences("wallet", MODE_PRIVATE)
         val s = prefs.getString("w", null)?.split(",")?.map { it.toLong() }
@@ -78,17 +85,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        Sfx.resume()
-        Music.resume()
-    }
-
-    override fun onPause() {
-        Music.pause()
-        Sfx.pause()
-        super.onPause()
-    }
+    // music stops with the app, not just the screen; the soundtrack resumes on the way back in
+    override fun onStart() { super.onStart(); Sfx.resume(); Music.onStart() }
+    override fun onStop() { Music.onStop(); Sfx.pause(); super.onStop() }
 }
 
 val Display = FontFamily(Font(R.font.jersey))
@@ -113,6 +112,9 @@ fun Modifier.pixelBox(face: Color, lip: Float = 6f, sink: () -> Float = { 0f }) 
     fun r(b: Brush, i: Float, h: Float, c: Float) =
         drawRoundRect(b, Offset(i, i + d), Size(size.width - 2 * i, h), CornerRadius(c.dp.toPx()))
     fun solid(c: Color) = Brush.verticalGradient(listOf(c, c))
+    // soft contact shadow: only on real buttons, not on the flat inner panels (lip 0)
+    if (lip > 0) drawRoundRect(Color(0x33000000), Offset(3.dp.toPx(), 4.dp.toPx() + d),
+        Size(size.width - 6.dp.toPx(), size.height - d), CornerRadius(14.dp.toPx()))
     r(solid(Color(0xFF07112E)), 0f, size.height - d, 14f)
     r(solid(lerp(face, Color.Black, .45f)), u, size.height - 2 * u - d, 12f)
     r(Brush.verticalGradient(listOf(lerp(face, Color.White, .3f), face)), u, size.height - 2 * u - l, 12f)
@@ -194,6 +196,7 @@ fun Panel(title: String, content: @Composable ColumnScope.() -> Unit) =
             horizontalAlignment = Alignment.CenterHorizontally, content = content)
     }
 
+val GEAR = listOf("..####..", "##.##.##", "########", "###..###", "###..###", "########", "##.##.##", "..####..")
 val COIN = listOf("..####..", ".#oooo#.", "#oo##oo#", "#o#oo#o#", "#o#oo#o#", "#oo##oo#", ".#oooo#.", "..####..")
 val FLAME = listOf("...#....", "...##...", "..###.#.", ".##o###.", ".#ooo##.", "##ooo##.", ".#ooo#..", "..###...")
 val CUP = listOf("########", "#oooooo#", "#oooooo#", ".#oooo#.", "..#oo#..", "...##...", "..####..", ".######.")
@@ -228,11 +231,22 @@ fun Screens(w: Wallet, save: (Wallet) -> Unit, openSettings: () -> Unit) {
     var match by remember { mutableStateOf<Boolean?>(null) } // null = menu, true = ranked
     var duel by remember { mutableStateOf<Duel?>(null) }
     val ranked = match
-    LaunchedEffect(ranked != null) { Music.calm = ranked != null }
+    var flight by remember { mutableIntStateOf(0) } // coins earned anywhere fly into the counter
+    var flightCoins by remember { mutableIntStateOf(0) }
+    var coinAt by remember { mutableStateOf(Offset.Zero) }
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    var coinsAtStart by remember { mutableIntStateOf(w.coins) }
+    val pop = remember { Animatable(0f) }
+    val fly: (Int) -> Unit = { n -> if (n > 0) { flightCoins = n; flight++ } }
+    LaunchedEffect(flight) { if (flight > 0) { pop.snapTo(1f); pop.animateTo(0f, spring(.4f, 600f)) } }
+    LaunchedEffect(ranked) {
+        Music.setMatch(ranked != null) // soundtrack ducks under a match
+        if (ranked != null) coinsAtStart = w.coins
+    }
     if (ranked != null) {
         Box(Modifier.fillMaxSize().background(Navy)) {
             Arena()
-            Box(Modifier.safeDrawingPadding()) { Battle(w, ranked, duel, save, openSettings) { match = null; duel = null } }
+            Box(Modifier.safeDrawingPadding()) { Battle(w, ranked, duel, save, openSettings) { match = null; duel = null; fly(w.coins - coinsAtStart) } }
         }
         return
     }
@@ -245,16 +259,25 @@ fun Screens(w: Wallet, save: (Wallet) -> Unit, openSettings: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Navy)) {
         Arena()
     }
-    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth()
+            .drawBehind { drawRect(Brush.verticalGradient(listOf(Color(0xCC0B1E4A), Color(0x000B1E4A)))) }
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .padding(12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Stat(FLAME, "STREAK ${w.streak}")
             Stat(CUP, "ELO ${w.elo}")
-            Stat(COIN, "$coins", Gold)
+            Box(Modifier.onGloballyPositioned {
+                coinAt = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f)
+            }.graphicsLayer { scaleX = 1f + pop.value * .35f; scaleY = scaleX }) {
+                Stat(COIN, "$coins", Gold)
+            }
             GearButton(openSettings)
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned {
+            origin = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height * .45f)
+        }) {
             Crossfade(tab, animationSpec = tween(180), label = "tab") {
-                if (it == 0) Home(w, save) else Slots(w, save)
+                if (it == 0) Home(w, save, fly) else Slots(w, save)
             }
             if (rooms) Box(Modifier.fillMaxSize().background(Color(0xCC000000)).clickable { rooms = false }.padding(16.dp), Alignment.BottomCenter) {
                 Box(Modifier.clickable(remember { MutableInteractionSource() }, null) {}) {
@@ -262,7 +285,10 @@ fun Screens(w: Wallet, save: (Wallet) -> Unit, openSettings: () -> Unit) {
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().background(Color(0xFF0B1E4A)).padding(8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().background(Color(0xFF0B1E4A))
+            .drawBehind { drawRect(Color(0xFF1B3F86), size = Size(size.width, 2.dp.toPx())) }
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+            .padding(8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             PixelButton(if (tab == 0) "SLOTS" else "BATTLE", Steel, Modifier.weight(1f), size = 18, sound = "swoosh") { tab = 1 - tab; rooms = false }
             if (tab == 0) {
                 PixelButton("PLAY", Gold, Modifier.weight(1.7f), sub = if (stake) "$STAKE COINS · ${3 - used} LEFT" else "PRACTICE · FREE", size = 30, sound = "go") {
@@ -273,13 +299,15 @@ fun Screens(w: Wallet, save: (Wallet) -> Unit, openSettings: () -> Unit) {
             } else PixelButton("SLOTS", Gold, Modifier.weight(1f), size = 18) {}
         }
     }
+    CoinFlight(flight, flightCoins, origin, coinAt)
 }
 
 @Composable
-fun Home(w: Wallet, save: (Wallet) -> Unit) {
+fun Home(w: Wallet, save: (Wallet) -> Unit, fly: (Int) -> Unit) {
     val today = LocalDate.now().toEpochDay()
     var taps by remember { mutableIntStateOf(0) }
     var gain by remember { mutableIntStateOf(0) }
+    var pending by remember { mutableStateOf<Wallet?>(null) } // banked when the loot is collected
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
         Box(Modifier.press { taps++ }) { Title("PIXEL CHESS") }
@@ -309,7 +337,7 @@ fun Home(w: Wallet, save: (Wallet) -> Unit) {
         }
         val ready = today > w.lastDay
         Panel("DAILY CHEST") {
-            Row(Modifier.fillMaxWidth().press(ready) { val next = claim(w, today); gain = next.coins - w.coins; save(next) }
+            Row(Modifier.fillMaxWidth().press(ready) { val next = claim(w, today); gain = next.coins - w.coins; pending = next }
                 .pixelBox(if (ready) Wood else Steel).padding(12.dp), Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
                 Image(ImageBitmap.imageResource(R.drawable.chest), null, Modifier.size(72.dp, 60.dp), alpha = if (ready) 1f else .55f,
                     filterQuality = FilterQuality.None)
@@ -317,7 +345,7 @@ fun Home(w: Wallet, save: (Wallet) -> Unit) {
             }
         }
     }
-    if (gain > 0) Reward(gain, w.streak) { gain = 0 }
+    pending?.let { p -> Reward(gain, p.streak) { save(p); fly(gain); gain = 0; pending = null } }
 }
 
 @Composable
@@ -368,7 +396,6 @@ fun Slots(w: Wallet, save: (Wallet) -> Unit) {
                 if (i == 2) launch { delay(1300); Sfx.play("riser") }
                 var step = 0
                 var down = false
-                // slight overshoot = reel settling into its detent; last one hangs longer
                 reel.animateTo(0f, tween(1000 + i * 400 + i / 2 * 1100, easing = CubicBezierEasing(.15f, .6f, .25f, 1.03f))) {
                     if (down) return@animateTo
                     if (value <= 0f) {
@@ -396,15 +423,21 @@ fun Slots(w: Wallet, save: (Wallet) -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).pixelBox(Steel).padding(8.dp).pixelBox(Color(0xFFE0393F), 0f).padding(8.dp)) {
                     // bulbs chase only while spinning
-                    val chase = if (stopped < 3) { val t by loop(400); (t * 2).toInt() } else 0
+                    val chase = loop(400)
                     @Composable fun Bulbs() = Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                        repeat(10) { Box(Modifier.size(9.dp).background(if ((it + chase) % 2 == 0) Gold else Color(0xFFFFF4D6))) }
+                        repeat(10) { i -> Box(Modifier.size(9.dp).drawBehind {
+                            // phase read in the draw phase: the chasing bulbs no longer recompose the screen
+                            val on = stopped < 3 && (i + (chase.value * 2).toInt()) % 2 == 0
+                            drawRect(if (on) Gold else Color(0xFFFFF4D6))
+                        }) }
                     }
                     Bulbs()
                     Row(Modifier.padding(vertical = 8.dp), Arrangement.spacedBy(6.dp)) {
                         reels.forEachIndexed { i, reel ->
-                            val flash = if (i == 2 && stopped == 2) { val t by loop(240); t > .5f } else false
-                            Column(Modifier.weight(1f).pixelBox(if (flash) Gold else Steel, 0f).padding(5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            val blink = loop(240)
+                            Column(Modifier.weight(1f).pixelBox(Steel, 0f).drawBehind {
+                                if (i == 2 && stopped == 2 && blink.value > .5f) drawRect(Gold)
+                            }.padding(5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Box(Modifier.fillMaxWidth().height(110.dp).background(Wood).clipToBounds(), Alignment.Center) {
                                     val base = kotlin.math.floor(reel.value).toInt()
                                     for (j in base..base + 1) {

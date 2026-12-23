@@ -187,16 +187,14 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, openS
 
     val lift by animateDpAsState(if (pick > 0 && playing) 8.dp else 0.dp, spring(.5f, 600f), label = "lift")
     val slide = remember(last) { Animatable(if (last == null) 1f else 0f) }
+    val land = remember { Animatable(0f) }
     LaunchedEffect(slide) {
         val m = last ?: return@LaunchedEffect
-        var down = false
-        // a touch before the end: the piece already looks landed and audio output lags a little
-        slide.animateTo(1f, tween(260)) {
-            if (!down && value > .92f) {
-                down = true
-                if (fallen != 0) blow = m.to to sent.size else Sfx.play("place")
-            }
-        }
+        val d = maxOf(kotlin.math.abs(m.to % 8 - m.from % 8), kotlin.math.abs(m.to / 8 - m.from / 8))
+        slide.animateTo(1f, tween((110 + 55 * d).coerceAtMost(430), easing = LinearEasing))
+        if (fallen != 0) blow = m.to to sent.size else Sfx.play("place")
+        land.snapTo(1f) // squash on touchdown
+        land.animateTo(0f, spring(.35f, 900f))
     }
     // capture: shards fly from the square and the board shakes
     val impact = remember { Animatable(1f) }
@@ -310,7 +308,7 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, openS
             }
             // the taken piece stays put until the attacker reaches it
             val taken = last?.to
-            if (taken != null && fallen != 0 && slide.value <= .92f)
+            if (taken != null && fallen != 0 && slide.value < 1f)
                 Box(Modifier.offset(cell * (taken % 8), cell * (taken / 8)).size(cell), Alignment.Center) {
                     Figure(fallen, cell * .84f, Modifier.offset(y = (-6).dp))
                 }
@@ -320,16 +318,21 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, openS
                 if (v == 0) continue
                 val from = last?.takeIf { it.to == sq }?.from ?: sq
                 val t = slide.value
-                val x = from % 8 + (sq % 8 - from % 8) * t
-                val y = from / 8 + (sq / 8 - from / 8) * t
-                val hop = if (from == sq) 0f else t * (1 - t) * -1.2f
+                // chunky motion: the piece jumps whole squares, one hop per square crossed
+                val x = kotlin.math.floor(from % 8 + (sq % 8 - from % 8) * t)
+                val y = kotlin.math.floor(from / 8 + (sq / 8 - from / 8) * t)
+                val steps = kotlin.math.abs(sq % 8 - from % 8) + kotlin.math.abs(sq / 8 - from / 8)
+                val hop = if (from == sq || steps == 0) 0f
+                    else -kotlin.math.abs(kotlin.math.sin(t * Math.PI.toFloat() * steps)) * .22f
+                val squash = if (last?.to == sq) land.value else 0f
                 val fall = if (v < 0 && playing) (1 - drop.value) * -4f else 0f
                 Box(Modifier.offset(cell * x, cell * (y + hop + fall)).size(cell).drawBehind {
                     drawOval(Color(0x55000000), Offset(size.width * .15f, size.height * .74f), Size(size.width * .7f, size.height * .2f))
                 }, Alignment.Center) {
                     Figure(v, cell * .84f, Modifier.graphicsLayer {
-                        scaleY = 1f + .04f * kotlin.math.sin(idle.value * 6.283f + sq)
                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, 1f)
+                        scaleY = 1f + .04f * kotlin.math.sin(idle.value * 6.283f + sq) - .22f * squash
+                        scaleX = 1f + .22f * squash
                     }.offset(y = (-6).dp - if (pick == sq + 1 && playing) lift else 0.dp))
                 }
             }

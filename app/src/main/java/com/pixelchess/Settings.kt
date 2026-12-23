@@ -27,7 +27,7 @@ import kotlin.math.roundToInt
 object Settings {
     private var prefs: SharedPreferences? = null
     var music by mutableStateOf(true)
-    var musicVolume by mutableFloatStateOf(.7f)
+    var musicVolume by mutableFloatStateOf(.6f)
     var sfx by mutableStateOf(true)
     var sfxVolume by mutableFloatStateOf(.9f)
     var vibrate by mutableStateOf(true)
@@ -36,9 +36,10 @@ object Settings {
     fun load(c: Context) {
         val p = c.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
         prefs = p
-        music = p.getBoolean("music", true)
-        musicVolume = p.getFloat("musicVolume", .7f)
-        sfx = p.getBoolean("sfx", true)
+        val old = c.applicationContext.getSharedPreferences("wallet", Context.MODE_PRIVATE) // 0.7 kept them here
+        music = p.getBoolean("music", old.getBoolean("music", true))
+        musicVolume = p.getFloat("musicVolume", .3f * old.getInt("mvol", 2).coerceIn(1, 3))
+        sfx = p.getBoolean("sfx", old.getBoolean("sfx", true))
         sfxVolume = p.getFloat("sfxVolume", .9f)
         vibrate = p.getBoolean("vibrate", true)
         shake = p.getBoolean("shake", true)
@@ -55,8 +56,6 @@ object Settings {
 fun View.buzz(type: Int) {
     if (Settings.vibrate) performHapticFeedback(type)
 }
-
-val GEAR = listOf("...##...", ".#.##.#.", "..####..", "###..###", "###..###", "..####..", ".#.##.#.", "...##...")
 
 @Composable
 fun GearButton(onClick: () -> Unit) =
