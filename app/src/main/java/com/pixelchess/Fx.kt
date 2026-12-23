@@ -66,20 +66,36 @@ fun DrawScope.boom(v: Float, reach: Float = size.width) {
 // animated checker floor, slow light rays, rising embers
 @Composable
 fun Arena() {
-    val t = loop(9000)
+    val t = loop(3000)
     Canvas(Modifier.fillMaxSize()) {
-        drawRect(Brush.verticalGradient(listOf(Color(0xFF2458D6), Color(0xFF0B1E4A))))
-        rays(Offset(size.width / 2, size.height * .15f), t.value, Color.White.copy(alpha = .05f))
-        val c = size.width / 6
-        rotate(45f) {
-            for (i in -10..18) for (j in -10..24) if ((i + j) % 2 == 0)
-                drawRect(Color.White.copy(alpha = .04f), Offset((i + t.value * 2) * c, j * c), Size(c, c))
+        val hz = size.height * .42f
+        drawRect(Brush.verticalGradient(listOf(Color(0xFF12082E), Color(0xFF3B1D6E)), endY = hz), size = Size(size.width, hz))
+        drawRect(Brush.verticalGradient(listOf(Color(0xFF241050), Color(0xFF0B1238)), startY = hz), Offset(0f, hz), Size(size.width, size.height - hz))
+        val line = Color(0xFFB36BFF).copy(alpha = .22f)
+        // dungeon floor rushing toward the camera
+        for (i in 0..11) { val p = (i + t.value) / 12f; val y = hz + (size.height - hz) * p * p; drawRect(line, Offset(0f, y), Size(size.width, 2f + 4f * p)) }
+        for (i in -8..8) drawLine(line, Offset(size.width / 2 + i * 14f, hz), Offset(size.width / 2 + i * size.width / 4, size.height), 3f)
+        for (i in 0..39) {
+            val tw = (t.value + i * .137f) % 1f
+            drawRect(Color(0xFFFFF4D6), Offset((i * .618f % 1f) * size.width, (i * .377f % 1f) * hz), Size(6f, 6f), alpha = kotlin.math.abs(tw - .5f))
         }
-        for (i in 0..27) {
-            val p = (t.value * (1 + i % 3) + i * .137f) % 1f
-            drawRect(Color(0xFF8FE3FF), Offset((i * .618f % 1f) * size.width, size.height * (1 - p)), Size(9f, 9f), alpha = .7f * (1 - p))
-        }
+        var y = 0f
+        while (y < size.height) { drawRect(Color(0x14000000), Offset(0f, y), Size(size.width, 3f)); y += 9f }
     }
+}
+
+/** fake-3D coin: squashes as it spins, darker edge gives it thickness */
+fun DrawScope.coin3d(c: Offset, r: Float, phase: Float) {
+    val k = kotlin.math.abs(kotlin.math.cos(phase)).coerceAtLeast(.15f)
+    fun disc(color: Color, dx: Float, s: Float) {
+        drawRect(color, Offset(c.x + dx - r * k * s, c.y - r * .6f * s), Size(2 * r * k * s, 1.2f * r * s))
+        drawRect(color, Offset(c.x + dx - r * .6f * k * s, c.y - r * s), Size(1.2f * r * k * s, 2 * r * s))
+    }
+    disc(Color(0xFF07112E), r * .2f, 1.2f)
+    disc(Color(0xFFB8641A), r * .25f, 1f)
+    disc(Gold, 0f, 1f)
+    disc(Color(0xFFFFF3A8), 0f, .55f)
+    drawRect(Color(0xFFE08A1E), Offset(c.x - r * .14f * k, c.y - r * .4f), Size(r * .28f * k, r * .8f))
 }
 
 @Composable
@@ -106,7 +122,7 @@ fun Reward(coins: Int, streak: Int, done: () -> Unit) {
     val total = remember { Animatable(0f) }
     val spin = loop(5000)
     val view = LocalView.current
-    val loot = listOf("DAILY" to "+100", "STREAK BONUS" to "+${coins - 100}", "DAY STREAK" to "$streak")
+    val loot = if (streak == 0) listOf("WIN CHEST" to "+$coins") else listOf("DAILY" to "+100", "STREAK BONUS" to "+${coins - 100}", "DAY STREAK" to "$streak")
     LaunchedEffect(Unit) {
         var down = false
         drop.animateTo(0f, spring(.5f, 200f)) {
@@ -129,7 +145,7 @@ fun Reward(coins: Int, streak: Int, done: () -> Unit) {
         Sfx.play("open")
         lid.animateTo(1f, spring(.4f, 300f))
         delay(400)
-        repeat(3) { cards++; Sfx.play("card", it); delay(450) }
+        repeat(loot.size) { cards++; Sfx.play("card", it); delay(450) }
         var n = 0
         total.animateTo(coins.toFloat(), tween(1300)) {
             val step = (value * 16 / coins).toInt() // about 16 chimes, climbing the scale
@@ -143,12 +159,21 @@ fun Reward(coins: Int, streak: Int, done: () -> Unit) {
             Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Canvas(Modifier.size(220.dp, 190.dp).graphicsLayer {
                     translationY = drop.value
+                    scaleY = 1f - shake.value * .08f
+                    scaleX = 1f + shake.value * .08f
                     rotationZ = sin(shake.value * 45f) * shake.value * (4f + hits * 3f)
                 }) {
                     val u = size.width / 22f
                     val o = lid.value.coerceAtLeast(0f)
                     fun block(c: Color, x: Float, y: Float, w: Float, h: Float) {
                         drawRect(Color(0xFF07112E), Offset((x - .5f) * u, (y - .5f) * u), Size((w + 1) * u, (h + 1) * u))
+                        val e = 1.4f * u
+                        fun face(color: Color, p: List<Offset>) = drawPath(androidx.compose.ui.graphics.Path().apply {
+                            moveTo(p[0].x, p[0].y); p.drop(1).forEach { lineTo(it.x, it.y) }; close() }, color)
+                        val tl = Offset(x * u, y * u); val tr = Offset((x + w) * u, y * u); val br = Offset((x + w) * u, (y + h) * u)
+                        val z = Offset(e, -e)
+                        face(androidx.compose.ui.graphics.lerp(c, Color.White, .35f), listOf(tl, tl + z, tr + z, tr))
+                        face(androidx.compose.ui.graphics.lerp(c, Color.Black, .45f), listOf(tr, tr + z, br + z, br))
                         drawRect(c, Offset(x * u, y * u), Size(w * u, h * u))
                         drawRect(Color.Black.copy(alpha = .28f), Offset((x + w * .8f) * u, y * u), Size(w * .2f * u, h * u))
                     }
@@ -160,7 +185,13 @@ fun Reward(coins: Int, streak: Int, done: () -> Unit) {
                     block(Color(0xFFB8702F), 2f, y, 18f, h)
                     for (x in listOf(4f, 16f)) block(Color(0xFFFFC93C), x, y, 2f, h)
                     block(Color(0xFFE8ECF5), 9.5f, 9f - o * 9f, 3f, 3f)
-                    if (o > .12f) boom((lid.value - .12f) * 1.1f, size.width)
+                    if (o > .12f) {
+                        boom((lid.value - .12f) * 1.1f, size.width)
+                        for (i in 0..13) {
+                            val p = (spin.value * 4f + i / 14f) % 1f
+                            coin3d(Offset((11f + (i * .618f % 1f - .5f) * 24f * p) * u, (10f - 34f * p + 36f * p * p) * u), u * .9f, p * 12f + i)
+                        }
+                    }
                 }
                 if (hits < 3) Label(listOf("TAP THE CHEST", "AGAIN!", "ONE MORE!")[hits], 26, Gold)
                 else {
@@ -197,27 +228,33 @@ fun DrawScope.glyph(art: List<String>, at: Offset, unit: Float, main: Color, fil
 fun CoinFlight(shot: Int, amount: Int, from: Offset, to: Offset) {
     if (shot == 0) return
     val t = remember { Animatable(0f) }
-    val bits = remember(shot) { List((3 + amount / 40).coerceAtMost(12)) { Random.nextFloat() } }
+    val bits = remember(shot) { List((6 + amount / 20).coerceAtMost(18)) { Random.nextFloat() to Random.nextFloat() } }
     LaunchedEffect(shot) {
         t.snapTo(0f)
-        t.animateTo(1f, tween(1150, easing = LinearEasing))
+        var landed = 0
+        t.animateTo(1f, tween(1500, easing = LinearEasing)) {
+            val n = ((value - .7f) / .06f).toInt()
+            if (n > landed && n <= 4) { landed = n; Sfx.play("coin", n) }
+        }
     }
     if (t.value >= 1f) return
     Canvas(Modifier.fillMaxSize()) {
-        bits.forEachIndexed { i, seed ->
-            val p = ((t.value - i * .05f) / .6f).coerceIn(0f, 1f)
-            if (p <= 0f) return@forEachIndexed
-            val e = 1f - (1f - p) * (1f - p) // ease out, lands on the counter
-            val arc = sin(p * Math.PI.toFloat())
-            val x = from.x + (to.x - from.x) * e + arc * (seed - .5f) * 260f
-            val y = from.y + (to.y - from.y) * e - arc * (120f + seed * 150f)
-            val unit = 3.dp.toPx() * (1f + seed * .5f) * (1f - p * .35f)
-            glyph(COIN, Offset((x / 2).toInt() * 2f - 4 * unit, (y / 2).toInt() * 2f - 4 * unit), unit, Gold, Color(0xFFE08A1E))
+        bits.forEachIndexed { i, (a, b) ->
+            val p = ((t.value - i * .015f) / .72f).coerceIn(0f, 1f)
+            if (p >= 1f) return@forEachIndexed
+            // burst outward, hang, then get sucked into the counter
+            val out = (p / .35f).coerceAtMost(1f).let { 1f - (1f - it) * (1f - it) }
+            val home = ((p - .35f) / .65f).coerceAtLeast(0f).let { it * it * it }
+            val sx = from.x + (a - .5f) * size.width * .7f * out
+            val sy = from.y + ((b - .6f) * 160.dp.toPx()) * out
+            fun at(h: Float) = Offset(sx + (to.x - sx) * h, sy + (to.y - sy) * h)
+            val r = 11.dp.toPx() * (.7f + b * .6f) * (1f - home * .45f)
+            for (k in 1..3) if (home > 0f) drawRect(Gold, at((home - k * .06f).coerceAtLeast(0f)), Size(r * .4f, r * .4f), alpha = .5f / k)
+            coin3d(at(home), r, p * 18f + a * 6f)
         }
     }
 }
 
-// result banner: drops in, confetti on a win, then clears
 @Composable
 fun Banner(r: Int) {
     val t = remember { Animatable(0f) }

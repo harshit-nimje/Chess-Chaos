@@ -22,7 +22,8 @@ object Music {
     private const val CROSS_MS = 2200f     // track-to-track crossfade
     private const val MATCH_LEVEL = .22f   // how far down the music sits during a match
 
-    private val TRACKS = intArrayOf(R.raw.bgm_one_more_run, R.raw.bgm_gold_coin_gambit)
+    private val TRACKS = intArrayOf(R.raw.bgm_one_more_run, R.raw.bgm_gold_coin_gambit,
+        R.raw.bgm_last_coin_standing, R.raw.bgm_where_the_marbles_land)
 
     private val handler = Handler(Looper.getMainLooper())
     private val mp = arrayOfNulls<MediaPlayer>(2)
@@ -51,7 +52,6 @@ object Music {
             val t = target()
             val step = STEP / DUCK_MS
             level = if (level < t) minOf(t, level + step) else maxOf(t, level - step)
-            advance()
             apply()
             if (level > 0f || fading || (active && enabled && focusOk)) handler.postDelayed(this, STEP) else ticking = false
         }
@@ -70,12 +70,17 @@ object Music {
 
     // ---- players ----------------------------------------------------------
 
+    private const val GAP = 2000L
+    private var gapUntil = 0L
+    private val bag = ArrayDeque<Int>()
+
+    // shuffle bag: every track plays once before any repeats
     private fun nextTrack(): Int {
-        if (TRACKS.size == 1) return 0
-        var t = track
-        while (t == track) t = TRACKS.indices.random()
-        track = t
-        return t
+        if (bag.isEmpty()) {
+            bag.addAll(TRACKS.indices.shuffled())
+            if (bag.first() == track) bag.addLast(bag.removeFirst())
+        }
+        return bag.removeFirst().also { track = it }
     }
 
     private fun build(i: Int, t: Int): Boolean {
@@ -91,47 +96,11 @@ object Music {
         return true
     }
 
-    // a track ran out before the crossfade could hand over (pause, or a failed prepare)
     private fun completed(i: Int) {
         runCatching { mp[i]?.release() }
         mp[i] = null
-        if (i == slot) {
-            if (fading && mp[1 - slot] != null) {
-                slot = 1 - slot // the prepared track is already audible: just take it over
-                mix = 0f
-                fading = false
-            } else if (active && enabled && build(i, nextTrack())) {
-                runCatching { mp[i]?.start() }
-            }
-        }
-        kick()
-    }
-
-    private fun advance() {
-        val a = mp[slot]
-        if (a != null && level > 0f) {
-            // prepare the next track while the current one still has minutes to run
-            if (!fading && mp[1 - slot] == null && System.currentTimeMillis() - buildAt > 2000) {
-                buildAt = System.currentTimeMillis()
-                build(1 - slot, nextTrack())
-            }
-            val left = runCatching { a.duration - a.currentPosition }.getOrDefault(Int.MAX_VALUE)
-            if (!fading && mp[1 - slot] != null && left <= (CROSS_MS + 300).toInt()) {
-                runCatching { mp[1 - slot]?.start() }
-                fading = true
-                mix = 0f
-            }
-        }
-        if (fading) {
-            mix += STEP / CROSS_MS
-            if (mix >= 1f) {
-                runCatching { mp[slot]?.release() }
-                mp[slot] = null
-                slot = 1 - slot
-                mix = 0f
-                fading = false
-            }
-        }
+        gapUntil = SystemClock.uptimeMillis() + GAP
+        handler.postDelayed({ sync() }, GAP + 20)
     }
 
     private fun apply() {
@@ -148,7 +117,7 @@ object Music {
             if (!held) requestFocus()
             val p = mp[slot]
             if (p == null) {
-                if (build(slot, nextTrack())) runCatching { mp[slot]?.start() }
+                if (SystemClock.uptimeMillis() >= gapUntil && build(slot, nextTrack())) runCatching { mp[slot]?.start() }
             } else runCatching { if (!p.isPlaying) p.start() }
         } else {
             mp.forEach { runCatching { if (it?.isPlaying == true) it.pause() } }

@@ -59,6 +59,7 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, openS
         if (result != null) return
         result = r
         if (!ranked) return
+        if (r == 1) Chests.award()
         val next = settle(w, r, placed, counts(board, 1), foeElo)
         save(if (scared) next.copy(scares = next.scares + 1, coins = next.coins + 30) else next)
     }
