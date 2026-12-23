@@ -49,8 +49,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 
 val Navy = Color(0xFF0B1E4A)
 val Blue = Color(0xFF7A3FE0)
@@ -62,7 +60,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        Settings.load(this)
         Sfx.init(this)
+        Music.init(this)
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         val prefs = getSharedPreferences("wallet", MODE_PRIVATE)
         val s = prefs.getString("w", null)?.split(",")?.map { it.toLong() }
@@ -76,6 +76,18 @@ class MainActivity : ComponentActivity() {
                 prefs.edit().putString("w", (listOf(w.coins, w.lastDay, w.streak) + w.cards + listOf(w.elo, w.stakeDay, w.stakes, w.scares)).joinToString(",")).apply()
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Sfx.resume()
+        Music.resume()
+    }
+
+    override fun onPause() {
+        Music.pause()
+        Sfx.pause()
+        super.onPause()
     }
 }
 
@@ -137,32 +149,30 @@ fun Sprite(piece: Piece, size: Dp, color: Color = Color.White) =
 @Composable
 fun Figure(v: Int, size: Dp, modifier: Modifier = Modifier) = PieceImage(type(v), if (v > 0) 0 else 1, size, modifier)
 
-// sinks on touch, springs back on release, with a different click and haptic for each
+// sinks on touch and springs back on release, with one sound per tap
 @Composable
-fun Modifier.press(enabled: Boolean = true, push: Animatable<Float, AnimationVector1D> = remember { Animatable(0f) }, onClick: () -> Unit): Modifier {
+fun Modifier.press(enabled: Boolean = true, push: Animatable<Float, AnimationVector1D> = remember { Animatable(0f) }, sound: String? = "click", onClick: () -> Unit): Modifier {
     val source = remember { MutableInteractionSource() }
     val view = androidx.compose.ui.platform.LocalView.current
     LaunchedEffect(source) {
         source.interactions.collect {
             if (it is androidx.compose.foundation.interaction.PressInteraction.Press) {
-                Sfx.play("down")
-                view.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                view.buzz(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                 push.animateTo(1f, tween(50))
             } else push.animateTo(0f, spring(.35f, 700f))
         }
     }
     return graphicsLayer { scaleX = 1f - push.value * .03f; scaleY = scaleX }.clickable(source, null, enabled = enabled) {
-        Sfx.play("up")
-        view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+        if (sound != null) Sfx.play(sound)
         onClick()
     }
 }
 
 @Composable
-fun PixelButton(text: String, color: Color, modifier: Modifier = Modifier, enabled: Boolean = true, sub: String? = null, size: Int = 19, onClick: () -> Unit) {
+fun PixelButton(text: String, color: Color, modifier: Modifier = Modifier, enabled: Boolean = true, sub: String? = null, size: Int = 19, sound: String? = "click", onClick: () -> Unit) {
     val ink = Color.White
     val push = remember { Animatable(0f) }
-    Box(modifier.press(enabled, push, onClick)
+    Box(modifier.press(enabled, push, sound, onClick)
         .pixelBox(if (enabled) (if (color == Gold) Color(0xFFFFAE12) else color) else Grey, 10f) { push.value }
         .shine(color == Gold && enabled), Alignment.Center, propagateMinConstraints = true) {
         Column(Modifier.graphicsLayer { translationY = push.value * 7.dp.toPx() }.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 18.dp),
@@ -204,15 +214,25 @@ fun Stat(art: List<String>, text: String, color: Color = Color.White) =
 
 @Composable
 fun App(w: Wallet, save: (Wallet) -> Unit) {
+    var settings by rememberSaveable { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize()) {
+        Screens(w, save) { settings = true }
+        if (settings) SettingsPage { settings = false } // drawn on top, so a match carries on underneath
+    }
+}
+
+@Composable
+fun Screens(w: Wallet, save: (Wallet) -> Unit, openSettings: () -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var rooms by remember { mutableStateOf(false) }
     var match by remember { mutableStateOf<Boolean?>(null) } // null = menu, true = ranked
     var duel by remember { mutableStateOf<Duel?>(null) }
     val ranked = match
+    LaunchedEffect(ranked != null) { Music.calm = ranked != null }
     if (ranked != null) {
         Box(Modifier.fillMaxSize().background(Navy)) {
             Arena()
-            Box(Modifier.safeDrawingPadding()) { Battle(w, ranked, duel, save) { match = null; duel = null } }
+            Box(Modifier.safeDrawingPadding()) { Battle(w, ranked, duel, save, openSettings) { match = null; duel = null } }
         }
         return
     }
@@ -226,10 +246,11 @@ fun App(w: Wallet, save: (Wallet) -> Unit) {
         Arena()
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.SpaceBetween) {
+        Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Stat(FLAME, "STREAK ${w.streak}")
             Stat(CUP, "ELO ${w.elo}")
             Stat(COIN, "$coins", Gold)
+            GearButton(openSettings)
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             Crossfade(tab, animationSpec = tween(180), label = "tab") {
@@ -242,13 +263,13 @@ fun App(w: Wallet, save: (Wallet) -> Unit) {
             }
         }
         Row(Modifier.fillMaxWidth().background(Color(0xFF0B1E4A)).padding(8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            PixelButton(if (tab == 0) "SLOTS" else "BATTLE", Steel, Modifier.weight(1f), size = 18) { tab = 1 - tab; rooms = false }
+            PixelButton(if (tab == 0) "SLOTS" else "BATTLE", Steel, Modifier.weight(1f), size = 18, sound = "swoosh") { tab = 1 - tab; rooms = false }
             if (tab == 0) {
-                PixelButton("PLAY", Gold, Modifier.weight(1.7f), sub = if (stake) "$STAKE COINS · ${3 - used} LEFT" else "PRACTICE · FREE", size = 30) {
+                PixelButton("PLAY", Gold, Modifier.weight(1.7f), sub = if (stake) "$STAKE COINS · ${3 - used} LEFT" else "PRACTICE · FREE", size = 30, sound = "go") {
                     if (stake) save(w.copy(coins = w.coins - STAKE, stakeDay = today, stakes = used + 1))
                     start(stake, null)
                 }
-                PixelButton("ROOM", Steel, Modifier.weight(1f), size = 18) { rooms = !rooms }
+                PixelButton("ROOM", Steel, Modifier.weight(1f), size = 18, sound = "swoosh") { rooms = !rooms }
             } else PixelButton("SLOTS", Gold, Modifier.weight(1f), size = 18) {}
         }
     }
@@ -278,7 +299,7 @@ fun Home(w: Wallet, save: (Wallet) -> Unit) {
                 Piece.entries.forEach {
                     var up by remember { mutableStateOf(false) }
                     val y by animateDpAsState(if (up) (-8).dp else 0.dp, spring(.4f), finishedListener = { _ -> up = false }, label = "card")
-                    Column(Modifier.weight(1f).press { up = true }.pixelBox(RARITY[it.ordinal]).padding(vertical = 6.dp),
+                    Column(Modifier.weight(1f).press(sound = "pick") { up = true }.pixelBox(RARITY[it.ordinal]).padding(vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.offset(y = y)) { Sprite(it, 36.dp, Gold) }
                         Label("x${w.cards[it.ordinal]}")
@@ -336,7 +357,7 @@ fun Slots(w: Wallet, save: (Wallet) -> Unit) {
     var shot by remember { mutableIntStateOf(0) }
     val reels = remember { List(3) { Animatable(0f) } }
     val lever = remember { Animatable(0f) }
-    val haptic = LocalHapticFeedback.current
+    val view = androidx.compose.ui.platform.LocalView.current
     LaunchedEffect(drops) {
         if (drops.isEmpty()) return@LaunchedEffect
         launch { lever.animateTo(1f, tween(140)); lever.animateTo(0f, spring(.45f, 300f)) }
@@ -344,15 +365,26 @@ fun Slots(w: Wallet, save: (Wallet) -> Unit) {
             launch {
                 reel.snapTo(12f + i * 6)
                 // slight overshoot = reel settling into its detent; last one hangs longer
-                if (i == 2) launch { delay(1300); Sfx.play("riser", 1.1f) }
+                if (i == 2) launch { delay(1300); Sfx.play("riser") }
                 var step = 0
+                var down = false
+                // slight overshoot = reel settling into its detent; last one hangs longer
                 reel.animateTo(0f, tween(1000 + i * 400 + i / 2 * 1100, easing = CubicBezierEasing(.15f, .6f, .25f, 1.03f))) {
-                    if (value.toInt() != step) { step = value.toInt(); Sfx.play("tick", .8f + i * .2f) }
+                    if (down) return@animateTo
+                    if (value <= 0f) {
+                        down = true
+                        stopped = i + 1
+                        view.buzz(android.view.HapticFeedbackConstants.LONG_PRESS)
+                        Sfx.play("stop", i)
+                        if (i == 2) {
+                            if (drops.any { it.piece == Piece.QUEEN || it.count == 3 }) { shot++; Sfx.play("jackpot") }
+                            else Sfx.play("reward")
+                        }
+                    } else if (value.toInt() != step) {
+                        step = value.toInt()
+                        Sfx.play("tick", i)
+                    }
                 }
-                stopped = i + 1
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                Sfx.play("stop", 1f + i * .15f)
-                if (i == 2 && drops.any { it.piece == Piece.QUEEN || it.count == 3 }) { shot++; Sfx.play("open") } else if (i == 2) Sfx.play("win")
             }
         }
     }
@@ -397,7 +429,7 @@ fun Slots(w: Wallet, save: (Wallet) -> Unit) {
             }
             val can = w.coins >= SPIN_COST && stopped == 3
             PixelButton("SPIN! - $SPIN_COST", Gold, Modifier.fillMaxWidth(), can,
-                sub = if (w.coins < SPIN_COST) "NEED ${SPIN_COST - w.coins} MORE COINS" else null, size = 24) {
+                sub = if (w.coins < SPIN_COST) "NEED ${SPIN_COST - w.coins} MORE COINS" else null, size = 24, sound = "lever") {
                 spin(w)?.let { (next, result) ->
                     save(next) // saved before the animation, so killing the app can't reroll
                     stopped = 0

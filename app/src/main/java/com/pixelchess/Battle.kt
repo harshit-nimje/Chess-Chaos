@@ -26,7 +26,7 @@ val Ally = Color(0xFF4FA3FF)
 val Enemy = Color(0xFFFF5A5F)
 
 @Composable
-fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit: () -> Unit) {
+fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, openSettings: () -> Unit, exit: () -> Unit) {
     var board by remember {
         mutableStateOf(IntArray(64).also { if (net == null) it[(0..7).random()] = -KING })
     }
@@ -36,6 +36,9 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
     var pick by remember { mutableIntStateOf(0) } // setup: piece type, play: square + 1
     var time by remember { mutableIntStateOf(30) }
     var last by remember { mutableStateOf<Move?>(null) }
+    var fallen by remember { mutableIntStateOf(0) } // piece taken by the last move, shown until the attacker lands
+    var blow by remember { mutableStateOf<Pair<Int, Int>?>(null) } // square and move number of the latest capture
+    val view = androidx.compose.ui.platform.LocalView.current
     var placed by remember { mutableStateOf(IntArray(5)) }
     var quitting by remember { mutableStateOf(false) }
     var quiet50 by remember { mutableIntStateOf(0) }
@@ -55,7 +58,6 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
     fun end(r: Int) {
         if (result != null) return
         result = r
-        Sfx.play(if (r > 0) "win" else "lose")
         if (!ranked) return
         val next = settle(w, r, placed, counts(board, 1), foeElo)
         save(if (scared) next.copy(scares = next.scares + 1, coins = next.coins + 30) else next)
@@ -76,7 +78,8 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
 
     fun move(m: Move) {
         sent = sent + (m.from * 64 + m.to)
-        Sfx.play("place")
+        Sfx.play("lift")
+        fallen = board[m.to]
         quiet50 = if (board[m.to] != 0 || type(board[m.from]) == 1) 0 else quiet50 + 1
         board = play(board, m)
         last = m
@@ -162,51 +165,90 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
             if (turn != 1) return
             val from = pick - 1
             if (from >= 0 && Move(from, s) in legal(board, 1)) move(Move(from, s))
-            else pick = if (board[s] > 0) s + 1 else 0
+            else {
+                if (board[s] > 0) Sfx.play("pick") else if (from >= 0 || board[s] < 0) Sfx.play("deny")
+                pick = if (board[s] > 0) s + 1 else 0
+            }
         } else if (!hasKing) {
-            if (s / 8 == 7 && joined) board = board.copyOf().also { it[s] = KING }
+            if (s / 8 == 7 && joined) board = board.copyOf().also { it[s] = KING } else Sfx.play("deny")
         } else if (!both) {
             return
         } else if (board[s] > 0 && board[s] != KING) {
             val n = board.copyOf().also { it[s] = 0 }
-            if (quiet(n, 1)) board = n // lifting a blocker must not open a line
+            if (quiet(n, 1)) board = n else Sfx.play("deny") // lifting a blocker must not open a line
         } else if (pick > 0) {
             val p = Piece.entries[pick - 1]
             val c = counts(board, 1)
             if (c[p.ordinal] < minOf(pool[p.ordinal], p.cap) && points(c) + p.points <= BUDGET && canStand(board, 1, s, pick))
                 board = board.copyOf().also { it[s] = pick }
+            else Sfx.play("deny")
         }
     }
 
     val lift by animateDpAsState(if (pick > 0 && playing) 8.dp else 0.dp, spring(.5f, 600f), label = "lift")
-    val slide = remember { Animatable(1f) }
-    LaunchedEffect(last) {
-        slide.snapTo(0f)
-        slide.animateTo(1f, tween(260))
+    val slide = remember(last) { Animatable(if (last == null) 1f else 0f) }
+    LaunchedEffect(slide) {
+        val m = last ?: return@LaunchedEffect
+        var down = false
+        // a touch before the end: the piece already looks landed and audio output lags a little
+        slide.animateTo(1f, tween(260)) {
+            if (!down && value > .92f) {
+                down = true
+                if (fallen != 0) blow = m.to to sent.size else Sfx.play("place")
+            }
+        }
     }
-    // capture: shards fly from the square and the board shakes. reveal: enemy army drops in
+    // capture: shards fly from the square and the board shakes
     val impact = remember { Animatable(1f) }
-    var pieces by remember { mutableIntStateOf(0) }
+    LaunchedEffect(blow) {
+        if (blow == null) return@LaunchedEffect
+        Sfx.play("hit")
+        view.buzz(android.view.HapticFeedbackConstants.LONG_PRESS)
+        impact.snapTo(0f)
+        impact.animateTo(1f, tween(700, easing = LinearEasing))
+    }
+    // setup: a thud for each piece put down, a lift for each one taken back
+    var pieces by remember { mutableIntStateOf(board.count { it != 0 }) }
     LaunchedEffect(board) {
         val now = board.count { it != 0 }
-        val captured = playing && now < pieces
-        if (!playing && now > pieces && pieces > 0) Sfx.play("place", .9f + now * .03f)
-        pieces = now
-        if (captured) {
-            Sfx.play("hit", 1f + (32 - now) * .025f)
-            impact.snapTo(0f)
-            impact.animateTo(1f, tween(700, easing = LinearEasing))
+        if (!playing) {
+            if (now > pieces) Sfx.play("place") else if (now < pieces) Sfx.play("lift")
         }
+        pieces = now
     }
     val idle = loop(1800)
     val drop = remember { Animatable(0f) }
-    LaunchedEffect(playing) { if (playing) drop.animateTo(1f, spring(dampingRatio = .45f, stiffness = 120f)) }
+    // reveal: the enemy army drops in and thuds on its first touch
+    LaunchedEffect(playing) {
+        if (!playing) return@LaunchedEffect
+        Sfx.play("swoosh")
+        var down = false
+        drop.animateTo(1f, spring(dampingRatio = .45f, stiffness = 120f)) {
+            if (!down && value >= 1f) {
+                down = true
+                Sfx.play("army")
+                view.buzz(android.view.HapticFeedbackConstants.LONG_PRESS)
+            }
+        }
+    }
     val hints = if (playing && turn == 1 && pick > 0) legal(board, 1).filter { it.from == pick - 1 }.map { it.to } else emptyList()
 
-    val quake = (kotlin.math.sin(impact.value * 40f) * (1 - impact.value) * 9).dp
+    val quake = if (Settings.shake) (kotlin.math.sin(impact.value * 40f) * (1 - impact.value) * 9).dp else 0.dp
     val check = if (playing && inCheck(board, turn)) board.indexOf(turn * KING) else -1
-    LaunchedEffect(check) { if (check >= 0) Sfx.play("riser", 2f) }
-    LaunchedEffect(time) { if (time in 1..5 && !playing && !locked) Sfx.play("tick", 1.7f - time * .15f) }
+    LaunchedEffect(check) {
+        if (check < 0) return@LaunchedEffect
+        delay(300) // after the checking piece has landed
+        if (result == null) Sfx.play("check")
+    }
+    LaunchedEffect(time) { if (time in 1..5 && !playing && !locked) Sfx.play("clock", time % 2) }
+    // hold the fanfare and banner until the deciding move has landed
+    var cheer by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(result) {
+        val r = result ?: return@LaunchedEffect
+        delay(420)
+        Sfx.play(if (r > 0) "victory" else if (r < 0) "defeat" else "draw")
+        cheer = r
+    }
     val dot by animateFloatAsState(if (hints.isEmpty()) 0f else 1f, spring(.5f, 600f), label = "hint")
 
     @Composable
@@ -266,6 +308,12 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
                     }
                 }
             }
+            // the taken piece stays put until the attacker reaches it
+            val taken = last?.to
+            if (taken != null && fallen != 0 && slide.value <= .92f)
+                Box(Modifier.offset(cell * (taken % 8), cell * (taken / 8)).size(cell), Alignment.Center) {
+                    Figure(fallen, cell * .84f, Modifier.offset(y = (-6).dp))
+                }
             // pieces drawn above all tiles so the sliding one is never hidden
             for (sq in 0..63) {
                 val v = board[sq]
@@ -285,7 +333,7 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
                     }.offset(y = (-6).dp - if (pick == sq + 1 && playing) lift else 0.dp))
                 }
             }
-            val hit = last?.to
+            val hit = blow?.first
             if (hit != null && impact.value < 1f) Box(Modifier.offset(cell * (hit % 8), cell * (hit / 8)).size(cell).drawBehind { boom(impact.value) })
         }
         PlayerBar("YOU", 1, w.elo)
@@ -295,7 +343,7 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
                 Piece.entries.forEach { p ->
                     val left = minOf(pool[p.ordinal], p.cap) - counts(board, 1)[p.ordinal]
                     val up by animateDpAsState(if (pick == p.ordinal + 1) (-4).dp else 0.dp, spring(.5f), label = "card")
-                    Column(Modifier.weight(1f).offset(y = up).press { pick = p.ordinal + 1 }
+                    Column(Modifier.weight(1f).offset(y = up).press(sound = "pick") { pick = p.ordinal + 1 }
                         .pixelBox(if (pick == p.ordinal + 1) Gold else RARITY[p.ordinal]).padding(4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         Figure(p.ordinal + 1, 32.dp)
@@ -304,7 +352,7 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
                     }
                 }
             }
-            PixelButton("READY", Gold, Modifier.fillMaxWidth(), hasKing && both && !locked, size = 24) { reveal() }
+            PixelButton("READY", Gold, Modifier.fillMaxWidth(), hasKing && both && !locked, size = 24, sound = "go") { reveal() }
         }
         result?.let { r ->
             val burnt = placed.indices.sumOf { maxOf(0, placed[it] - counts(board, 1)[it] - STARTER[it]) }
@@ -317,17 +365,20 @@ fun Battle(w: Wallet, ranked: Boolean, net: Duel?, save: (Wallet) -> Unit, exit:
             }
             PixelButton("CONTINUE", Gold, Modifier.fillMaxWidth(), synced || net == null) { exit() }
         }
-        if (result == null) PixelButton(if (quitting) "TAP AGAIN TO RESIGN" else "RESIGN", if (quitting) Enemy else Steel, size = 18) {
-            if (quitting) {
-                if (net != null && !playing) { // nothing revealed yet: refund and leave
-                    save(w.copy(coins = w.coins + STAKE))
-                    exit()
-                    return@PixelButton
-                }
-                if (!playing) placed = IntArray(5)
-                end(-1)
-            } else quitting = true
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (result == null) PixelButton(if (quitting) "TAP AGAIN TO RESIGN" else "RESIGN", if (quitting) Enemy else Steel, size = 18) {
+                if (quitting) {
+                    if (net != null && !playing) { // nothing revealed yet: refund and leave
+                        save(w.copy(coins = w.coins + STAKE))
+                        exit()
+                        return@PixelButton
+                    }
+                    if (!playing) placed = IntArray(5)
+                    end(-1)
+                } else quitting = true
+            }
+            GearButton(openSettings)
         }
     }
-    result?.let { Banner(it) }
+    cheer?.let { Banner(it) }
 }

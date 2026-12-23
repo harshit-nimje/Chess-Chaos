@@ -108,27 +108,34 @@ fun Reward(coins: Int, streak: Int, done: () -> Unit) {
     val view = LocalView.current
     val loot = listOf("DAILY" to "+100", "STREAK BONUS" to "+${coins - 100}", "DAY STREAK" to "$streak")
     LaunchedEffect(Unit) {
-        drop.animateTo(0f, spring(.5f, 200f))
-        Sfx.play("stop", .7f)
+        var down = false
+        drop.animateTo(0f, spring(.5f, 200f)) {
+            if (!down && value >= 0f) { // first touch, not the end of the bounce
+                down = true
+                Sfx.play("drop")
+                view.buzz(HapticFeedbackConstants.LONG_PRESS)
+            }
+        }
     }
     LaunchedEffect(hits) {
         if (hits == 0) return@LaunchedEffect
-        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        Sfx.play("rattle", .7f + hits * .2f)
+        view.buzz(HapticFeedbackConstants.LONG_PRESS)
+        Sfx.play("rattle", hits - 1)
         shake.snapTo(1f)
         shake.animateTo(0f, tween(300 + hits * 120))
         if (hits < 3) return@LaunchedEffect
-        Sfx.play("riser", 1.6f)
+        Sfx.play("charge")
         lid.animateTo(.12f, tween(850))
         Sfx.play("open")
         lid.animateTo(1f, spring(.4f, 300f))
         delay(400)
-        repeat(3) { cards++; Sfx.play("card", 1f + it * .2f); delay(450) }
+        repeat(3) { cards++; Sfx.play("card", it); delay(450) }
         var n = 0
         total.animateTo(coins.toFloat(), tween(1300)) {
-            if ((value / 9).toInt() != n) { n = (value / 9).toInt(); Sfx.play("coin", .8f + value / coins * .7f) }
+            val step = (value * 16 / coins).toInt() // about 16 chimes, climbing the scale
+            if (step != n) { n = step; Sfx.play("coin", step / 2) }
         }
-        Sfx.play("win")
+        Sfx.play("reward")
     }
     Dialog(done, DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(Color(0xF5101850)).clickable(remember { MutableInteractionSource() }, null) { if (hits < 3) hits++ }, Alignment.Center) {
