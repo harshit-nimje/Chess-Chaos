@@ -317,11 +317,9 @@ fun Home(w: Wallet, save: (Wallet) -> Unit, fly: (Int) -> Unit) {
             PixelButton("DEV: ADD CHEST", Blue, Modifier.fillMaxWidth()) { Chests.award() }
             PixelButton("DEV: +500 COINS", Blue, Modifier.fillMaxWidth()) { save(w.copy(coins = w.coins + 500)) }
         }
-        Column(Modifier.weight(1f).fillMaxWidth().pixelBox(Steel).padding(10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            Image(ImageBitmap.imageResource(R.drawable.arena), null, Modifier.weight(1f).fillMaxWidth(),
-                filterQuality = FilterQuality.None)
-            Box(Modifier.pixelBox(Wood).padding(horizontal = 28.dp, vertical = 6.dp)) { Label("ARENA 1", 18, Gold) }
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+            Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            ChapterBanners()
             if (w.scares > 0) Label("SCARED OFF x${w.scares}", 14, Gold)
         }
         Panel("YOUR DECK") {
