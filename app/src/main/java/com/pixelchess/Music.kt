@@ -7,9 +7,10 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 
 /**
- * Background soundtrack.
+ * Background soundtrack. Volume and on/off come from Settings.
  *
  * Both tracks shuffle forever, the next one is prepared early and started under a 2.2 s
  * crossfade so a track never stops dead, and the whole thing ducks to a fifth of its volume
@@ -43,7 +44,7 @@ object Music {
     private var enabled = true
     private var active = false   // lifecycle: the app is on screen
     private var match = false
-    private var userVol = .6f
+    private var duckUntil = 0L
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -58,7 +59,8 @@ object Music {
 
     private fun target(): Float =
         if (!enabled || !active || !focusOk) 0f
-        else userVol * (if (match) MATCH_LEVEL else 1f) * (if (ducked) .35f else 1f)
+        else Settings.musicVolume * (if (match) MATCH_LEVEL else 1f) *
+            (if (ducked || SystemClock.uptimeMillis() < duckUntil) .35f else 1f)
 
     private fun kick() {
         if (ticking) return
@@ -196,16 +198,16 @@ object Music {
         mgr = c.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     }
 
-    fun setEnabled(on: Boolean) {
+    /** call after the music settings change */
+    fun update() {
+        val on = Settings.music && Settings.musicVolume > 0f
+        if (on && !enabled) focusOk = true
         enabled = on
-        if (on) focusOk = true
         sync()
     }
 
-    fun setVolume(v: Float) {
-        userVol = v.coerceIn(0f, 1f)
-        sync()
-    }
+    /** a jingle is playing: make room for it */
+    fun duck(ms: Long) { duckUntil = maxOf(duckUntil, SystemClock.uptimeMillis() + ms) }
 
     /** a match is on: duck under the cues. */
     fun setMatch(on: Boolean) {
